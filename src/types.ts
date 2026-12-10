@@ -24,6 +24,7 @@ export type VariantReference = string & { readonly [brand]: 'VariantReference' }
 export type CollectionReference = string & { readonly [brand]: 'CollectionReference' };
 export type FileReference = string & { readonly [brand]: 'FileReference' };
 export type ArticleReference = string & { readonly [brand]: 'ArticleReference' };
+export type BlogReference = string & { readonly [brand]: 'BlogReference' };
 export type PageReference = string & { readonly [brand]: 'PageReference' };
 export type OrderReference = string & { readonly [brand]: 'OrderReference' };
 export type CustomerReference = string & { readonly [brand]: 'CustomerReference' };

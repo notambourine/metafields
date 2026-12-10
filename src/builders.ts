@@ -4,6 +4,7 @@ import {
   METAOBJECT_MARKER,
   SCHEMA_MARKER,
   type ArticleReference,
+  type BlogReference,
   type CollectionReference,
   type Color,
   type CompanyReference,
@@ -150,6 +151,9 @@ export const field = {
   },
   article<const O extends FieldOptions = {}>(options = {} as O) {
     return makeField<ArticleReference, O>('article_reference', options);
+  },
+  blog<const O extends FieldOptions = {}>(options = {} as O) {
+    return makeField<BlogReference, O>('blog_reference', options);
   },
   page<const O extends FieldOptions = {}>(options = {} as O) {
     return makeField<PageReference, O>('page_reference', options);

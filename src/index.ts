@@ -17,6 +17,7 @@ export { doctorExitCode, runDoctor } from './doctor.js';
 export { fetchRegistry, RegistryError } from './type-registry.js';
 export type {
   ArticleReference,
+  BlogReference,
   CollectionReference,
   Color,
   CompanyReference,

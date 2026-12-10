@@ -3,6 +3,7 @@ import { METAFIELD_TYPES } from './metafield-types.js';
 
 export const BUILDERS: Record<string, string> = {
   article_reference: 'article',
+  blog_reference: 'blog',
   boolean: 'boolean',
   collection_reference: 'collection',
   color: 'color',

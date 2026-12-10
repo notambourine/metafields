@@ -68,7 +68,7 @@ Exit codes describe store state: `0` matches, `1` has actionable drift, and `2` 
 Field builders:
 
 - Values: `string`, `text`, `richText`, `integer`, `decimal`, `boolean`, `url`, `json`, `money`, `color`, `date`, `dateTime`, `rating`, `link`, `id`, `language`, `jurisdiction`, and `measurement`.
-- References: `product`, `variant`, `collection`, `file`, `article`, `page`, `order`, `customer`, `company`, `metaobject`, and `mixedMetaobject`.
+- References: `product`, `variant`, `collection`, `file`, `article`, `blog`, `page`, `order`, `customer`, `company`, `metaobject`, and `mixedMetaobject`.
 - Lists: wrap a builder with `field.list()`.
 
 Options are type-checked by each builder. Examples include `field.measurement('weight')`, `field.file({ fileTypes: ['Image'] })`, and `field.url({ allowedDomains: ['example.com'] })`.

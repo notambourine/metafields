@@ -119,6 +119,7 @@ test('builders emit only supported validations', () => {
           related: field.list(field.product(), { min: 1, max: 3 }),
           sizes: field.list(field.string({ max: 8 })),
           author: field.article(),
+          journal: field.blog(),
           faq: field.metaobject('faq'),
         },
       },
