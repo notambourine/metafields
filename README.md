@@ -1,6 +1,6 @@
 # @notambourine/metafields
 
-Define Shopify metafields and metaobjects in TypeScript. Preview store drift and apply supported changes. The CLI does not delete or retype definitions. Requires Node.js 22.18+.
+Define Shopify metafields and metaobjects in TypeScript. Preview store drift and apply supported changes. The CLI does not delete or retype definitions. Requires Node.js 26+.
 
 ## Define and sync a schema
 
