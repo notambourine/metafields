@@ -13,6 +13,6 @@ jobs:
   fleet-actions:
     permissions:
       contents: read
-    uses: notambourine/fleet-actions/.github/workflows/fleet-ci.yml@e009708f1894daca0b3af10dd44f84c7dae2aefb # v1.15.1
+    uses: notambourine/fleet-actions/.github/workflows/fleet-ci.yml@f567b42c72bd43c020d7a90c0d3d060a5b38c932 # v1.15.3
     with:
       pnpm-pin: false
