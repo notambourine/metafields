@@ -221,16 +221,5 @@ export function defineSchema<const M extends Metaobjects, const F extends Metafi
     readonly metafields: F & ValidMetafields<F, keyof M>;
   },
 ): SchemaDefinition<M, F> {
-  for (const [owner, namespaces] of Object.entries(schema.metafields)) {
-    for (const [namespace, fields] of Object.entries(namespaces)) {
-      for (const [key, definition] of Object.entries(fields)) {
-        Object.defineProperty(definition, 'identity', {
-          value: Object.freeze({ owner, namespace, key }),
-          enumerable: true,
-          configurable: false,
-        });
-      }
-    }
-  }
   return { __kind: SCHEMA_MARKER, ...schema };
 }

@@ -3,7 +3,7 @@
 
 import { readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { DEFAULT_API_VERSION } from '../dist/admin.js';
+import { API_VERSION } from '../dist/admin.js';
 import { fetchRegistry, type RegistryType } from '../dist/type-registry.js';
 
 const OUT = fileURLToPath(new URL('../src/metafield-types.ts', import.meta.url));
@@ -55,9 +55,9 @@ function render(version: string, types: readonly TypeRow[], owners: readonly str
   ].join('\n');
 }
 
-const { version, types, owners } = await fetchRegistry(DEFAULT_API_VERSION).catch((error: unknown) => {
+const { version, types, owners } = await fetchRegistry(API_VERSION).catch((error: unknown) => {
   console.error(`Cannot read the Admin API: ${error instanceof Error ? error.message : String(error)}`);
-  console.error('If DEFAULT_API_VERSION in src/admin.ts has aged out, pin a supported one first.');
+  console.error('If API_VERSION in src/admin.ts has aged out, pin a supported one first.');
   process.exit(2);
 });
 

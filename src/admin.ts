@@ -1,19 +1,16 @@
-import {
-  mapMetafield, mapMetaobject, METAFIELD_SELECTION, METAOBJECT_SELECTION,
-  type RawMetafield, type RawMetaobject,
-} from './admin-shapes.js';
-import { assertDescriptionLengths } from './limits.js';
+import { mapMetafield, mapMetaobject } from './admin-shapes.js';
+import { readMetafieldDefinitions, readMetaobjectDefinitions } from './definitions.js';
 import type { CanonicalField, CanonicalMetafield, CanonicalMetaobject, CompiledSchema } from './schema.js';
 import type {
-  ExistingField, ExistingMetafield, ExistingMetaobject, ExistingSchema, Plan, SyncMode,
+  Drift, ExistingField, ExistingMetafield, ExistingSchema, Plan,
 } from './planner.js';
 import { exitCodeForPlan, planFrom, planSchema } from './planner.js';
 import {
-  changedPaths, classifyDrift, deferred, written, type DriftItem, type DriftPlan,
+  deferred, permitted, written, type DriftItem, type DriftPlan,
 } from './changes.js';
 import { toPortableField, toStoreField, toStoreMetaobject } from './references.js';
 
-export const DEFAULT_API_VERSION = '2026-07';
+export const API_VERSION = '2026-10';
 
 export class AdminError extends Error {
   readonly requestId?: string;
@@ -57,7 +54,6 @@ function isThrottled(errors: readonly GraphqlError[]): boolean {
 export interface AdminClientOptions {
   store: string;
   token: string;
-  apiVersion?: string;
   timeoutMs?: number;
   retries?: number;
   fetch?: typeof globalThis.fetch;
@@ -65,7 +61,6 @@ export interface AdminClientOptions {
 
 export class AdminClient {
   readonly store: string;
-  readonly apiVersion: string;
   readonly endpoint: string;
   readonly #token: string;
   readonly #timeoutMs: number;
@@ -76,14 +71,9 @@ export class AdminClient {
 
   constructor(options: AdminClientOptions) {
     const store = normalizeStore(options.store);
-    const apiVersion = options.apiVersion ?? DEFAULT_API_VERSION;
-    if (!/^20\d{2}-(01|04|07|10)$/.test(apiVersion)) {
-      throw new AdminError('API version must use YYYY-01, YYYY-04, YYYY-07, or YYYY-10');
-    }
     if (options.token.length === 0) throw new AdminError('an Admin access token is required');
     this.store = store;
-    this.apiVersion = apiVersion;
-    this.endpoint = `https://${store}/admin/api/${apiVersion}/graphql.json`;
+    this.endpoint = `https://${store}/admin/api/${API_VERSION}/graphql.json`;
     this.#token = options.token;
     this.#timeoutMs = options.timeoutMs ?? 20_000;
     this.#retries = options.retries ?? 3;
@@ -116,6 +106,14 @@ export class AdminClient {
           }
           throw new AdminError(`Shopify Admin API returned HTTP ${response.status}`, requestId);
         }
+        // Shopify answers a retired version with the oldest supported one instead of failing.
+        const served = response.headers.get('x-shopify-api-version');
+        if (served !== null && served !== API_VERSION) {
+          throw new AdminError(
+            `Shopify served API version ${served} instead of ${API_VERSION}; upgrade @notambourine/metafields`,
+            requestId,
+          );
+        }
         const envelope = await response.json() as GraphqlEnvelope<T>;
         if (envelope.errors?.length) {
           if (isThrottled(envelope.errors) && attempt + 1 < attempts) {
@@ -135,40 +133,28 @@ export class AdminClient {
     throw redactError(lastError);
   }
 
+  // Read metaobjects first: metafield references are translated through their IDs.
   async readSchema(schema: CompiledSchema): Promise<ExistingSchema> {
-    const metaobjects: ExistingMetaobject[] = [];
+    // compileSchema rejects a reference to an undeclared metaobject, so none declared means none referenced.
+    const metaobjects = schema.metaobjects.length > 0
+      ? (await readMetaobjectDefinitions(this)).map(mapMetaobject)
+      : [];
+    for (const definition of metaobjects) this.#remember(definition.type, definition.id);
+
+    const namespaces = new Map(schema.metafields.map(({ ownerType, namespace }) =>
+      [`${ownerType}:${namespace}`, { ownerType, namespace }]));
     const metafields: ExistingMetafield[] = [];
-    for (const definition of schema.metaobjects) {
-      const result = await this.readMetaobject(definition.type);
-      if (result) metaobjects.push(result);
+    for (const { ownerType, namespace } of namespaces.values()) {
+      const definitions = await readMetafieldDefinitions(this, ownerType, namespace);
+      metafields.push(...definitions.map((definition) => this.#portable(mapMetafield(definition))));
     }
-    for (const definition of schema.metafields) {
-      const result = await this.readMetafield(definition);
-      if (result) metafields.push(result);
-    }
-    return { metaobjects, metafields };
-  }
-
-  async readMetaobject(type: string): Promise<ExistingMetaobject | null> {
-    const data = await this.request<{ metaobjectDefinitionByType: RawMetaobject | null }>(
-      METAOBJECT_QUERY,
-      { type },
-    );
-    if (!data.metaobjectDefinitionByType) return null;
-    const definition = mapMetaobject(data.metaobjectDefinitionByType);
-    this.#remember(definition.type, definition.id);
-    return { ...definition, fields: definition.fields.map((field) => this.#portable(field)) };
-  }
-
-  async readMetafield(definition: Pick<CanonicalMetafield, 'ownerType' | 'namespace' | 'key'>): Promise<ExistingMetafield | null> {
-    const data = await this.request<{ metafieldDefinition: RawMetafield | null }>(METAFIELD_QUERY, {
-      identifier: {
-        ownerType: definition.ownerType,
-        namespace: definition.namespace,
-        key: definition.key,
-      },
-    });
-    return data.metafieldDefinition ? this.#portable(mapMetafield(data.metafieldDefinition)) : null;
+    return {
+      metaobjects: metaobjects.map((definition) => ({
+        ...definition,
+        fields: definition.fields.map((field) => this.#portable(field)),
+      })),
+      metafields,
+    };
   }
 
   #remember(type: string, id: string | undefined): void {
@@ -283,21 +269,6 @@ export async function applyPlan(
   return { plan: after, created, updated, skipped };
 }
 
-export async function synchronize(
-  client: AdminClient,
-  schema: CompiledSchema,
-  mode: SyncMode,
-  force = false,
-): Promise<ApplyResult> {
-  assertDescriptionLengths(schema);
-  const before = await planStore(client, schema);
-  const drift = classifyDrift(before);
-  if (mode !== 'apply') {
-    return { plan: before, created: [], updated: [], skipped: deferred(drift, force).map((entry) => entry.item.identity) };
-  }
-  return applyPlan(client, schema, before, drift, force);
-}
-
 interface UserError { field?: string[]; message: string; code?: string }
 
 function assertMutation(definition: unknown, userErrors: UserError[], identity: string): void {
@@ -325,23 +296,48 @@ function metafieldCreateInput(definition: CanonicalMetafield): Record<string, un
   return input;
 }
 
-// Avoid rewriting attributes not reported as drifted.
 function metafieldUpdateInput(entry: DriftItem, force: boolean): Record<string, unknown> {
   const definition = entry.item.desired as CanonicalMetafield;
-  const paths = changedPaths(entry, force);
-  const input: Record<string, unknown> = {
+  const { constraints, ...input } = driftedInput(permitted(entry, force), definition);
+  return {
     ownerType: definition.ownerType,
     namespace: definition.namespace,
     key: definition.key,
+    ...input,
+    ...(constraints !== undefined && {
+      constraintsUpdates: constraintsUpdateInput(definition, entry.item.existing as ExistingMetafield),
+    }),
   };
-  addLabels(input, paths, definition);
-  if (paths.includes('validations differ')) input.validations = definition.validations;
-  if (paths.some((path) => path.startsWith('access.')) && definition.access) input.access = definition.access;
-  if (paths.some((path) => path.startsWith('capabilities.')) && definition.capabilities) {
-    input.capabilities = capabilityInput(definition.capabilities);
-  }
-  if (paths.includes('constraints differ')) {
-    input.constraintsUpdates = constraintsUpdateInput(definition, entry.item.existing as ExistingMetafield);
+}
+
+// Send only drifted attributes, read from the definition because it carries store-specific IDs.
+function driftedInput(
+  drifts: readonly Drift[],
+  definition: CanonicalMetaobject | CanonicalMetafield | CanonicalField,
+): Record<string, unknown> {
+  const declared: Partial<Omit<CanonicalMetafield, 'kind'> & Omit<CanonicalMetaobject, 'kind'>> = definition;
+  const input: Record<string, unknown> = {};
+  for (const { kind } of drifts) {
+    switch (kind) {
+      case 'name':
+      case 'description':
+      case 'displayNameKey':
+      case 'access':
+      case 'validations':
+      case 'constraints':
+        input[kind] = declared[kind];
+        break;
+      case 'required-add':
+      case 'required-relax':
+        input.required = declared.required;
+        break;
+      case 'capability-enable':
+      case 'capability-disable':
+        input.capabilities = capabilityInput(declared.capabilities ?? {});
+        break;
+      default:
+        throw new AdminError(`${kind} drift has no update`);
+    }
   }
   return input;
 }
@@ -360,56 +356,21 @@ function constraintsUpdateInput(
   return definition.constraints ? { key: definition.constraints.key, values } : { key: null, values };
 }
 
+// Shopify cannot retype fields, and deletes are unsupported.
 function metaobjectUpdateInput(entry: DriftItem, force: boolean): Record<string, unknown> {
   const definition = entry.item.desired as CanonicalMetaobject;
-  const paths = changedPaths(entry, force);
-  const input: Record<string, unknown> = {};
-  addLabels(input, paths, definition);
-  if (paths.some((path) => path.startsWith('displayNameKey')) && definition.displayNameKey !== undefined) {
-    input.displayNameKey = definition.displayNameKey;
+  const drifts = permitted(entry, force);
+  const input = driftedInput(drifts.filter((drift) => drift.field === undefined), definition);
+  const creates: Record<string, unknown>[] = [];
+  const updates: Record<string, unknown>[] = [];
+  for (const field of definition.fields) {
+    const onField = drifts.filter((drift) => drift.field === field.key);
+    if (onField.length === 0) continue;
+    if (onField.some((drift) => drift.kind === 'field-missing')) creates.push({ create: fieldCreateInput(field) });
+    else updates.push({ update: { key: field.key, ...driftedInput(onField, field) } });
   }
-  if (paths.some((path) => path.startsWith('access.')) && definition.access) input.access = definition.access;
-  if (paths.some((path) => path.startsWith('capabilities.')) && definition.capabilities) {
-    input.capabilities = capabilityInput(definition.capabilities);
-  }
-  const missing = new Set<string>();
-  const drifted = new Map<string, string[]>();
-  for (const path of paths) {
-    const added = /^fields\.([^.]+): missing$/.exec(path);
-    if (added?.[1] !== undefined) missing.add(added[1]);
-    else {
-      const changed = /^fields\.([^.]+)\.(.+)$/.exec(path);
-      if (changed?.[1] !== undefined && changed[2] !== undefined) {
-        drifted.set(changed[1], [...drifted.get(changed[1]) ?? [], changed[2]]);
-      }
-    }
-  }
-  const declared = new Map(definition.fields.map((field) => [field.key, field]));
-  const operations: Record<string, unknown>[] = [];
-  for (const key of [...missing].sort()) {
-    const field = declared.get(key);
-    if (field) operations.push({ create: fieldCreateInput(field) });
-  }
-  for (const [key, changed] of [...drifted].sort(([a], [b]) => a.localeCompare(b))) {
-    const field = missing.has(key) ? undefined : declared.get(key);
-    if (!field) continue;
-    const update = fieldUpdateInput(field, changed);
-    // Omit key-only field updates; Shopify accepts them as no-op writes.
-    if (Object.keys(update).length > 1) operations.push({ update });
-  }
-  if (operations.length > 0) input.fieldDefinitions = operations;
+  if (creates.length + updates.length > 0) input.fieldDefinitions = [...creates, ...updates];
   return input;
-}
-
-function addLabels(
-  input: Record<string, unknown>,
-  paths: readonly string[],
-  definition: { name: string; description?: string },
-): void {
-  if (paths.includes('name differs')) input.name = definition.name;
-  if (paths.includes('description differs') && definition.description !== undefined) {
-    input.description = definition.description;
-  }
 }
 
 // Metaobject fields cannot carry access or constraints.
@@ -419,20 +380,6 @@ function fieldCreateInput(field: CanonicalField): Record<string, unknown> {
   if (field.required !== undefined) input.required = field.required;
   if (field.validations.length > 0) input.validations = field.validations;
   if (field.capabilities) input.capabilities = capabilityInput(field.capabilities);
-  return input;
-}
-
-// Send only drifted attributes. Shopify cannot retype fields, and deletes are unsupported.
-function fieldUpdateInput(field: CanonicalField, paths: readonly string[]): Record<string, unknown> {
-  const input: Record<string, unknown> = { key: field.key };
-  addLabels(input, paths, field);
-  if (paths.some((path) => path.startsWith('required:')) && field.required !== undefined) {
-    input.required = field.required;
-  }
-  if (paths.includes('validations differ')) input.validations = field.validations;
-  if (paths.some((path) => path.startsWith('capabilities.')) && field.capabilities) {
-    input.capabilities = capabilityInput(field.capabilities);
-  }
   return input;
 }
 
@@ -467,17 +414,6 @@ export function backoff(attempt: number, retryAfter?: string | null): number {
 export function delay(milliseconds: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));
 }
-
-const METAOBJECT_QUERY = `
-query MetaobjectDefinition($type: String!) {
-  metaobjectDefinitionByType(type: $type) { ${METAOBJECT_SELECTION} }
-}`;
-
-// Schema-defined metafields use `identifier`; the alternative `id` selector is unavailable.
-const METAFIELD_QUERY = `
-query MetafieldDefinition($identifier: MetafieldDefinitionIdentifierInput!) {
-  metafieldDefinition(identifier: $identifier) { ${METAFIELD_SELECTION} }
-}`;
 
 const METAOBJECT_CREATE = `
 mutation CreateMetaobjectDefinition($definition: MetaobjectDefinitionCreateInput!) {

@@ -1,10 +1,10 @@
 import { blockedAdvice, type DriftItem, type DriftPlan } from './changes.js';
 import type { FleetResult, StoreOutcome } from './fleet.js';
-import type { Plan, PlanItem } from './planner.js';
+import type { Drift, Plan, PlanItem } from './planner.js';
 import type { CanonicalMetafield, CanonicalMetaobject } from './schema.js';
 
-export type ReportedItem = Omit<PlanItem, 'desired' | 'existing'>;
-export type ReportedDrift = Omit<DriftItem, 'item'> & { identity: string };
+export type ReportedItem = Pick<PlanItem, 'kind' | 'identity' | 'status'> & { reasons: string[]; notices: string[] };
+export type ReportedDrift = Record<Exclude<keyof DriftItem, 'item'>, string[]> & { identity: string };
 
 export interface ReportedStore extends Omit<StoreOutcome, 'plan' | 'drift'> {
   plan?: Omit<Plan, 'items'> & { items: ReportedItem[] };
@@ -29,13 +29,26 @@ function reportedStore(outcome: StoreOutcome): ReportedStore {
 }
 
 function reportedItem(item: PlanItem): ReportedItem {
-  const { desired, existing, ...rest } = item;
-  return rest;
+  return {
+    kind: item.kind,
+    identity: item.identity,
+    status: item.status,
+    reasons: messages(item.reasons),
+    notices: messages(item.notices),
+  };
 }
 
 function reportedDrift(entry: DriftItem): ReportedDrift {
-  const { item, ...rest } = entry;
-  return { identity: item.identity, ...rest };
+  return {
+    identity: entry.item.identity,
+    applies: messages(entry.applies),
+    needsForce: messages(entry.needsForce),
+    blocked: messages(entry.blocked),
+  };
+}
+
+function messages(drifts: readonly Drift[]): string[] {
+  return drifts.map((drift) => drift.message);
 }
 
 export function renderFleet(result: FleetResult): string {
@@ -67,9 +80,9 @@ function renderStore(outcome: StoreOutcome): string[] {
     else if (entry === undefined) {
       if (item.status === 'CREATE') lines.push(headline('CREATE', item));
       else if (item.status === 'PRESENT') matched += 1;
-      else lines.push(headline(item.status, item), ...indented(item.reasons));
+      else lines.push(headline(item.status, item), ...indented(messages(item.reasons)));
     } else if (skipped.has(item.identity)) lines.push(...renderDeferred(entry));
-    else lines.push(headline('UPDATE', item), ...indented(entry.applies));
+    else lines.push(headline('UPDATE', item), ...indented(messages(entry.applies)));
   }
   const store = `STORE ${outcome.store}`;
   lines.unshift(matched > 0 ? `${store} (${String(matched)} in sync)` : store);
@@ -81,12 +94,12 @@ function renderDeferred(entry: DriftItem): string[] {
   if (entry.blocked.length === 0) {
     return [
       headline('SKIPPED', entry.item),
-      ...indented(entry.needsForce),
+      ...indented(messages(entry.needsForce)),
       '  re-run with --force to apply it',
     ];
   }
-  const advice = [...new Set(entry.blocked.map((reason) => blockedAdvice(entry.item, reason)))];
-  return [headline('BLOCKED', entry.item), ...indented(entry.blocked), ...indented(advice)];
+  const advice = [...new Set(entry.blocked.flatMap((drift) => blockedAdvice(entry.item, drift)))];
+  return [headline('BLOCKED', entry.item), ...indented(messages(entry.blocked)), ...indented(advice)];
 }
 
 function headline(label: string, item: PlanItem): string {

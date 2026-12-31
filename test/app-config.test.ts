@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import test from 'node:test';
-import { readAppConfig } from '../dist/index.js';
+import { readAppConfig } from '../dist/app-config.js';
 
 const execFileAsync = promisify(execFile);
 

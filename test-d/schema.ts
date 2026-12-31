@@ -40,7 +40,7 @@ const schema = defineSchema({
         faq: field.metaobject('faq'),
         payload: field.json<{ enabled: boolean }>(),
         prices: field.list(field.decimal()),
-        sku: field.string({ required: true }),
+        sku: field.string(),
       },
     },
   },
@@ -49,20 +49,36 @@ const schema = defineSchema({
 type Objects = InferMetaobjects<typeof schema>;
 type Metafields = InferMetafields<typeof schema>;
 
-const object: Objects['faq'] = { question: 'Why?' };
-const decimal: Decimal | undefined = object.rank;
-const reference: MetaobjectReference<'faq'> | undefined = ({} as Metafields).product.custom.faq;
-const sku: string = ({} as Metafields).product.custom.sku;
+const object: Objects['faq'] = { question: 'Why?', answer: null, rank: null };
+const decimal: Decimal | null = object.rank;
+const custom = {} as Metafields['product']['custom'];
+const reference: MetaobjectReference<'faq'> | null = custom.faq;
+const sku: string | null = custom.sku;
 void decimal;
 void reference;
 void sku;
 
-// @ts-expect-error required metafields are not optional
-const missingSku: Metafields['product']['custom'] = { payload: { enabled: true } };
-void missingSku;
+// @ts-expect-error a metafield value can always be missing
+const present: string = custom.sku;
+void present;
+
+type Card = Pick<Metafields['product']['custom'], 'sku' | 'faq'>;
+
+// @ts-expect-error a picked field must come from the query, even when its value is null
+const forgotten: Card = { sku: 'A1' };
+void forgotten;
+
+// @ts-expect-error a field outside the pick was never loaded
+void ({} as Card).prices;
+
+defineSchema({
+  metaobjects: {},
+  // @ts-expect-error Shopify cannot require a metafield value
+  metafields: { product: { custom: { sku: field.string({ required: true }) } } },
+});
 
 // @ts-expect-error required fields stay required
-const missingQuestion: Objects['faq'] = {};
+const missingQuestion: Objects['faq'] = { question: null, answer: null, rank: null };
 void missingQuestion;
 
 metaobject({
@@ -93,5 +109,5 @@ field.rating({ scaleMin: 1 });
 // @ts-expect-error the measurement type comes from the generated registry
 field.measurement('furlongs');
 
-const measured: Measurement | undefined = ({} as InferMetafields<typeof measurements>).product.custom.span;
+const measured: Measurement | null = ({} as InferMetafields<typeof measurements>).product.custom.span;
 void measured;

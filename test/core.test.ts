@@ -5,19 +5,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import test from 'node:test';
-import {
-  AdminClient,
-  compileMigration,
-  compileSchema,
-  defineMigration,
-  defineSchema,
-  emitLiquidMetafields,
-  exitCodeForPlan,
-  field,
-  metaobject,
-  planSchema,
-  transforms,
-} from '../dist/index.js';
+import { compileSchema, defineSchema, field, metaobject } from '../dist/index.js';
+import { AdminClient } from '../dist/admin.js';
+import { emitLiquidMetafields } from '../dist/liquid.js';
+import { exitCodeForPlan, planSchema } from '../dist/planner.js';
 import { FIELD_CAPABILITIES, METAOBJECT_FIELD_CAPABILITIES, type FieldCapability } from '../dist/types.js';
 import { generateSchemaModule } from '../dist/generator.js';
 import { pullSchema } from '../dist/pull.js';
@@ -122,6 +113,21 @@ test('runtime validation rejects metafield-only options on a metaobject field', 
   })));
 });
 
+test('runtime validation rejects required on a metafield', () => {
+  for (const required of [true, false]) {
+    assert.throws(() => compileSchema(defineSchema({
+      metaobjects: {},
+      metafields: { product: { custom: { sku: field.string({ required }) as never } } },
+    })), /product\.custom\.sku\.required: cannot be declared on a metafield/);
+  }
+});
+
+test('the package root exports only the schema builders and compiler', async () => {
+  assert.deepEqual(Object.keys(await import('../dist/index.js')).sort(), [
+    'compileSchema', 'defineSchema', 'field', 'metaobject',
+  ]);
+});
+
 test('planner creates missing definitions and detects operational and cosmetic drift', () => {
   const desired = compileSchema(schema());
   const absent = planSchema(desired, { metaobjects: [], metafields: [] });
@@ -147,7 +153,7 @@ test('planner creates missing definitions and detects operational and cosmetic d
   const drift = planSchema(desired, existing);
   assert.equal(drift.conflicts, 1);
   assert.equal(drift.notices, 1);
-  assert.match(drift.items.find((item) => item.identity.includes('promo_text'))?.reasons[0] ?? '', /expected single_line_text_field, found url/);
+  assert.match(drift.items.find((item) => item.identity.includes('promo_text'))?.reasons[0]?.message ?? '', /expected single_line_text_field, found url/);
 });
 
 test('planner treats stored-value validation states as conflict and indeterminate', () => {
@@ -334,7 +340,7 @@ test('pull reads money metaobject fields with or without metaobjects', async () 
     fetch: async (_input, init) => {
       const { query } = JSON.parse(String(init?.body)) as { query: string };
       return new Response(JSON.stringify({
-        data: query.includes('PullMetaobjectDefinitions')
+        data: query.includes('metaobjectDefinitions(')
           ? { metaobjectDefinitions: definitions.metaobjectDefinitions }
           : { metafieldDefinitions: definitions.metafieldDefinitions },
       }), { status: 200, headers: { 'content-type': 'application/json' } });
@@ -392,52 +398,12 @@ test('CLI emit writes metafields output without overwriting unrelated files', as
   assert.match(await readFile(target, 'utf8'), /faq_ref/);
 });
 
-test('migration artifacts are copy-only and checksum protected', () => {
-  const expanded = defineSchema({
-    metaobjects: {},
-    metafields: { product: { custom: { old_url: field.string(), new_url: field.url() } } },
-  });
-  const compiled = compileMigration(defineMigration({
-    id: 'product-url-v1',
-    from: expanded.metafields.product.custom.old_url,
-    to: expanded.metafields.product.custom.new_url,
-    mode: 'copy',
-    transform: transforms.url({ allowedSchemes: ['http', 'https'], bareHost: 'reject', trim: true }),
-    onInvalid: 'fail',
-    onTargetConflict: 'fail',
-  }));
-  assert.equal(compiled.source.key, 'old_url');
-  assert.equal(compiled.target.type, 'url');
-  assert.match(compiled.checksum, /^[a-f0-9]{64}$/);
-});
-
 test('CLI validates without store credentials and emits one JSON result', async () => {
   const { stdout, stderr } = await execFileAsync(process.execPath, [
     './dist/cli.js', './test/fixture-schema.ts', '--validate', '--json',
   ]);
   assert.equal(stderr, '');
   assert.deepEqual(JSON.parse(stdout), { status: 'valid', metaobjects: 1, metafields: 1 });
-});
-
-test('CLI compile returns one JSON object and preserves existing output', async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'metafields-compile-'));
-  const run = (...extra: string[]) => execFileAsync(process.execPath, [
-    './dist/cli.js', 'compile', './test/fixture-schema.ts', ...extra,
-  ]);
-  const format = '@notambourine/metafields/schema-v1';
-
-  const streamed = await run('--json');
-  assert.equal(streamed.stderr, '');
-  assert.equal((JSON.parse(streamed.stdout) as { compiled: { format: string } }).compiled.format, format);
-
-  const target = join(directory, 'compiled.json');
-  const written = await run('--out', target, '--json');
-  assert.deepEqual(JSON.parse(written.stdout), { status: 'written', out: target });
-  assert.equal((JSON.parse(await readFile(target, 'utf8')) as { format: string }).format, format);
-
-  const plain = join(directory, 'plain.json');
-  assert.equal((await run('--out', plain)).stdout, `WROTE ${plain}\n`);
-  await assert.rejects(run('--out', plain), /EEXIST/);
 });
 
 test('CLI emit reports omissions in JSON or stderr', async () => {

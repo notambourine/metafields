@@ -5,23 +5,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { promisify } from 'node:util';
-import {
-  compileSchema,
-  defineSchema,
-  descriptionViolations,
-  field,
-  fleetExitCode,
-  fleetReport,
-  GrantError,
-  metaobject,
-  mintAccessToken,
-  renderFleet,
-  synchronize,
-  synchronizeFleet,
-  type CompiledSchema,
-  type Connect,
-  type StoreTarget,
-} from '../dist/index.js';
+import { compileSchema, defineSchema, field, metaobject, type CompiledSchema } from '../dist/index.js';
+import { GrantError, mintAccessToken } from '../dist/auth.js';
+import { fleetExitCode, synchronizeFleet, type Connect, type StoreTarget } from '../dist/fleet.js';
+import { descriptionViolations } from '../dist/limits.js';
+import { fleetReport, renderFleet } from '../dist/render.js';
 
 function schema(): CompiledSchema {
   return compileSchema(defineSchema({
@@ -134,7 +122,10 @@ test('description validation reports all errors before requests', async () => {
     'metaobject:faq.fields.question', 'metafield:PRODUCT:custom.promo_text',
   ]);
   const unreachable = { async readSchema() { throw new Error('a socket was opened'); } };
-  await assert.rejects(synchronize(unreachable as never, over, 'apply'), /256 characters/);
+  await assert.rejects(
+    synchronizeFleet(targets(['a.myshopify.com', true]), over, 'apply', async () => unreachable as never),
+    /256 characters/,
+  );
 });
 
 test('token minting distinguishes app installation and organization errors', async () => {
@@ -267,7 +258,9 @@ test('blocked definitions retain reasons and --force guidance', async () => {
     'STORE a.myshopify.com',
     'BLOCKED metafield:PRODUCT:custom.promo_text single_line_text_field',
     '  metafield:PRODUCT:custom.promo_text.type: expected single_line_text_field, found url',
-    '  Retyping definitions with stored values is unsupported. Use a migration.',
+    '  We never change the type of an existing field. Declare a new field and copy the values to it.',
+    '  To delete the old one, check that your live theme does not use it, then in Shopify go to',
+    '  Settings > Metafields and metaobjects, open the field and click Delete. "Delete field only" keeps the values.',
     '',
   ].join('\n'));
 });

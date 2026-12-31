@@ -74,7 +74,7 @@ jobs:
             cat >"${RUNNER_TEMP}/body.md" <<EOF
           The freshness check could not read the Admin API, so drift is currently unmonitored.
 
-          Either shopify.dev was unreachable, which resolves on its own, or \`DEFAULT_API_VERSION\`
+          Either shopify.dev was unreachable, which resolves on its own, or \`API_VERSION\`
           in \`src/admin.ts\` has aged out of support and needs a supported version pinned.
           [The run log]($RUN) distinguishes them.
 

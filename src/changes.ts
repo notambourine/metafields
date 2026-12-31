@@ -1,10 +1,10 @@
-import type { Plan, PlanItem } from './planner.js';
+import type { Drift, DriftKind, Plan, PlanItem } from './planner.js';
 
 export interface DriftItem {
   item: PlanItem;
-  applies: string[];
-  needsForce: string[];
-  blocked: string[];
+  applies: Drift[];
+  needsForce: Drift[];
+  blocked: Drift[];
 }
 
 export interface DriftPlan {
@@ -14,13 +14,34 @@ export interface DriftPlan {
   blocked: number;
 }
 
+type Risk = 'apply' | 'force' | 'blocked';
+
+// The whole update policy. `force` marks changes that can break a live storefront or strand
+// stored values; `blocked` marks changes Shopify or the data must resolve first.
+const RISK: Record<DriftKind, Risk> = {
+  name: 'apply',
+  description: 'apply',
+  displayNameKey: 'apply',
+  'field-missing': 'apply',
+  'capability-enable': 'apply',
+  'required-relax': 'apply',
+  access: 'force',
+  validations: 'force',
+  constraints: 'force',
+  'capability-disable': 'force',
+  'required-add': 'force',
+  type: 'blocked',
+  'values-invalid': 'blocked',
+  'values-validating': 'blocked',
+};
+
 export function classifyDrift(plan: Plan): DriftPlan {
   const items: DriftItem[] = [];
   for (const item of plan.items) {
     if (item.status === 'CREATE') continue;
-    const buckets: Record<Bucket, string[]> = { apply: [], force: [], blocked: [] };
+    const buckets: Record<Risk, Drift[]> = { apply: [], force: [], blocked: [] };
     // Labels remain notices so cosmetic drift exits 0.
-    for (const reason of [...item.reasons, ...item.notices]) buckets[bucketFor(item, reason)].push(reason);
+    for (const drift of [...item.reasons, ...item.notices]) buckets[riskOf(item, drift)].push(drift);
     const entry: DriftItem = { item, applies: buckets.apply, needsForce: buckets.force, blocked: buckets.blocked };
     if (entry.applies.length + entry.needsForce.length + entry.blocked.length > 0) items.push(entry);
   }
@@ -40,49 +61,43 @@ export function deferred(drift: DriftPlan, force: boolean): DriftItem[] {
   return drift.items.filter((entry) => !writes(entry, force));
 }
 
-export function changedPaths(entry: DriftItem, force: boolean): string[] {
-  const reasons = force ? [...entry.applies, ...entry.needsForce] : entry.applies;
-  return reasons.map((reason) => attribute(entry.item, reason));
+export function permitted(entry: DriftItem, force: boolean): Drift[] {
+  return force ? [...entry.applies, ...entry.needsForce] : entry.applies;
 }
 
-export function attribute(item: PlanItem, reason: string): string {
-  return reason.startsWith(`${item.identity}.`) ? reason.slice(item.identity.length + 1) : reason;
-}
-
-export function blockedAdvice(item: PlanItem, reason: string): string {
-  const path = attribute(item, reason);
-  if (/(^|\.)type: expected /.test(path)) {
-    return 'Retyping definitions with stored values is unsupported. Use a migration.';
+// One line per entry.
+export function blockedAdvice(item: PlanItem, drift: Drift): string[] {
+  if (drift.kind === 'type') {
+    const replace = 'We never change the type of an existing field. Declare a new field and copy the values to it.';
+    return item.kind === 'metaobject' ? [replace] : [
+      replace,
+      'To delete the old one, check that your live theme does not use it, then in Shopify go to',
+      'Settings > Metafields and metaobjects, open the field and click Delete. "Delete field only" keeps the values.',
+    ];
   }
-  if (path.startsWith('stored values include ')) {
-    return 'Invalid stored values block schema updates. Correct the values.';
+  if (drift.kind === 'values-invalid') {
+    return ['Invalid stored values block schema updates. Correct the values.'];
   }
   if (item.status === 'INDETERMINATE') {
-    return 'Shopify is validating stored values. Wait and rerun.';
+    return ['Shopify is validating stored values. Wait and rerun.'];
   }
-  return 'The stored definition lacks the ID required for updates.';
+  if (lacksId(item)) return ['The stored definition lacks the ID required for updates.'];
+  return ['This release cannot classify the change, so it is never written.'];
 }
-
-type Bucket = 'apply' | 'force' | 'blocked';
 
 function writes(entry: DriftItem, force: boolean): boolean {
   return entry.blocked.length === 0 && (force || entry.needsForce.length === 0);
 }
 
-function bucketFor(item: PlanItem, reason: string): Bucket {
+function riskOf(item: PlanItem, drift: Drift): Risk {
   // Do not write while validation is in progress.
   if (item.status === 'INDETERMINATE') return 'blocked';
-  // Metaobject updates require the stored definition ID.
-  if (item.kind === 'metaobject' && item.existing?.id === undefined) return 'blocked';
-  const path = attribute(item, reason);
-  // Retypes require a migration.
-  if (/(^|\.)type: expected /.test(path)) return 'blocked';
-  // Stored-value errors are data problems, not schema drift.
-  if (path.startsWith('stored values include ')) return 'blocked';
-  // Risk follows the attribute. Enabling a capability is the safe directional exception.
-  if (/(^|\.)capabilities\.[^:]+: expected false/.test(path)) return 'force';
-  if (/(^|\.)access\./.test(path)) return 'force';
-  if (/(^|\.)(validations|constraints) differ$/.test(path)) return 'force';
-  if (/(^|\.)required: expected true/.test(path)) return 'force';
-  return 'apply';
+  if (lacksId(item)) return 'blocked';
+  // The type requires every kind here; hold back any that still arrives unmapped.
+  return Object.hasOwn(RISK, drift.kind) ? RISK[drift.kind] : 'blocked';
+}
+
+// Metaobject updates require the stored definition ID.
+function lacksId(item: PlanItem): boolean {
+  return item.kind === 'metaobject' && item.existing?.id === undefined;
 }

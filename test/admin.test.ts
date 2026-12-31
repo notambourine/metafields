@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { AdminClient, synchronize } from '../dist/index.js';
-import { compileSchema, defineSchema, field, metaobject } from '../dist/index.js';
+import { compileSchema, defineSchema, field, metaobject, type CompiledSchema } from '../dist/index.js';
+import { AdminClient, API_VERSION, planStore } from '../dist/admin.js';
+import { synchronizeFleet } from '../dist/fleet.js';
 
 function response(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json' } });
@@ -25,21 +26,128 @@ test('reads retry transient HTTP errors and redact tokens', async () => {
   assert.equal(attempts, 2);
 });
 
-test('metafield reads select by identifier', async () => {
-  let sent = { query: '', variables: {} as Record<string, unknown> };
+test('a response from another API version stops the run without a retry', async () => {
+  let served = API_VERSION;
+  let attempts = 0;
   const client = new AdminClient({
-    store: 'example.myshopify.com',
-    token: 'shpat_x',
-    fetch: async (_input, init) => {
-      sent = JSON.parse(String(init?.body)) as typeof sent;
-      return response({ data: { metafieldDefinition: null } });
+    store: 'example.myshopify.com', token: 'shpat_x', retries: 1,
+    fetch: async (input) => {
+      attempts += 1;
+      assert.ok(String(input).includes(`/admin/api/${API_VERSION}/`));
+      return Response.json({ data: { ok: true } }, { headers: { 'x-shopify-api-version': served } });
     },
   });
-  await client.readMetafield({ ownerType: 'PRODUCT', namespace: 'custom', key: 'promo_text' });
-  assert.match(sent.query, /metafieldDefinition\(identifier: \$identifier\)/);
-  assert.deepEqual(sent.variables, {
-    identifier: { ownerType: 'PRODUCT', namespace: 'custom', key: 'promo_text' },
+  assert.deepEqual(await client.request('query { ok }'), { ok: true });
+  served = '2099-01';
+  await assert.rejects(client.request('query { ok }'), /served API version 2099-01.*upgrade @notambourine\/metafields/);
+  assert.equal(attempts, 2);
+});
+
+function page(nodes: unknown[], endCursor: string | null = null) {
+  return { nodes, pageInfo: { hasNextPage: endCursor !== null, endCursor } };
+}
+
+function rawMetafield(key: string, extra: Record<string, unknown> = {}) {
+  return {
+    id: `gid://shopify/MetafieldDefinition/${key}`, namespace: 'custom', key, ownerType: 'PRODUCT',
+    name: key, description: null, type: { name: 'single_line_text_field' }, validations: [],
+    access: { admin: 'MERCHANT_READ_WRITE', storefront: 'PUBLIC_READ', customerAccount: 'NONE' },
+    capabilities: {}, constraints: null, validationStatus: 'ALL_VALID', invalidCount: 0, ...extra,
+  };
+}
+
+function rawMetaobject(type: string, id: string, fieldDefinitions: unknown[] = []) {
+  return {
+    id, type, name: type, description: null, displayNameKey: null,
+    access: { admin: 'MERCHANT_READ_WRITE', storefront: 'NONE' },
+    capabilities: { publishable: { enabled: false }, translatable: { enabled: false } },
+    fieldDefinitions,
+  };
+}
+
+async function applied(client: AdminClient, schema: CompiledSchema) {
+  const result = await synchronizeFleet(
+    [{ store: 'example.myshopify.com', explicit: true }], schema, 'apply', async () => client,
+  );
+  const outcome = result.stores[0]!;
+  assert.equal(outcome.refused, undefined);
+  return outcome;
+}
+
+interface Sent { query: string; variables: Record<string, unknown> }
+
+function answering(answer: (sent: Sent) => unknown): { client: AdminClient; sent: Sent[] } {
+  const sent: Sent[] = [];
+  const client = new AdminClient({
+    store: 'example.myshopify.com', token: 'shpat_x', retries: 0,
+    fetch: async (_input, init) => {
+      const body = JSON.parse(String(init?.body)) as Sent;
+      sent.push(body);
+      return response(answer(body));
+    },
   });
+  return { client, sent };
+}
+
+test('reads page through metaobjects once, then each declared owner and namespace', async () => {
+  const desired = compileSchema(defineSchema({
+    metaobjects: { faq: metaobject({ name: 'FAQ', fields: { title: field.string() } }) },
+    metafields: {
+      product: { custom: { faq_ref: field.metaobject('faq'), promo: field.string() }, specs: { size: field.string() } },
+      page: { custom: { promo: field.string() } },
+    },
+  }));
+  const { client, sent } = answering(({ query, variables }) => {
+    if (query.includes('metaobjectDefinitions(')) {
+      return { data: { metaobjectDefinitions: variables.after === null
+        ? page([rawMetaobject('other', 'gid://1')], 'next')
+        : page([rawMetaobject('faq', 'gid://2')]) } };
+    }
+    if (variables.ownerType !== 'PRODUCT' || variables.namespace !== 'custom') {
+      return { data: { metafieldDefinitions: page([]) } };
+    }
+    return { data: { metafieldDefinitions: variables.after === null
+      ? page([rawMetafield('promo')], 'next')
+      : page([rawMetafield('faq_ref', {
+        type: { name: 'metaobject_reference' }, validations: [{ name: 'metaobject_definition_id', value: 'gid://2' }],
+      })]) } };
+  });
+  const existing = await client.readSchema(desired);
+  assert.deepEqual(sent.map(({ variables }) => Object.values(variables)), [
+    [null], ['next'],
+    ['PAGE', 'custom', null], ['PRODUCT', 'custom', null], ['PRODUCT', 'custom', 'next'], ['PRODUCT', 'specs', null],
+  ]);
+  assert.deepEqual(existing.metaobjects.map((item) => item.type), ['other', 'faq']);
+  assert.deepEqual(existing.metafields.map((item) => [item.key, item.validations]), [
+    ['promo', []], ['faq_ref', [{ name: 'metaobject_definition_type', value: 'faq' }]],
+  ]);
+});
+
+test('a schema without metaobjects does not read them', async () => {
+  const { client, sent } = answering(() => ({ data: { metafieldDefinitions: page([]) } }));
+  await client.readSchema(compileSchema(defineSchema({
+    metaobjects: {}, metafields: { product: { custom: { promo: field.string() } } },
+  })));
+  assert.equal(sent.length, 1);
+});
+
+test('a failed or incomplete page fails the store instead of planning creates', async () => {
+  const desired = compileSchema(defineSchema({
+    metaobjects: {}, metafields: { product: { custom: { promo: field.string() } } },
+  }));
+  const second: [unknown, RegExp][] = [
+    [{ errors: [{ message: 'Internal error' }], data: { metafieldDefinitions: page([]) } }, /Internal error/],
+    [{ data: { metafieldDefinitions: null } }, /incomplete page of metafieldDefinitions/],
+    [{ data: { metafieldDefinitions: page([null]) } }, /incomplete page/],
+    [{ data: { metafieldDefinitions: { nodes: [], pageInfo: { hasNextPage: true, endCursor: null } } } }, /no next page/],
+    [{ data: { metafieldDefinitions: page([], 'next') } }, /no next page/],
+  ];
+  for (const [answer, expected] of second) {
+    const { client } = answering(({ variables }) => variables.after === null
+      ? { data: { metafieldDefinitions: page([rawMetafield('other')], 'next') } }
+      : answer);
+    await assert.rejects(planStore(client, desired), expected);
+  }
 });
 
 function throttled(): Response {
@@ -126,8 +234,6 @@ test('metaobject reference types resolve to Shopify definition IDs', async () =>
     fetch: async (_input, init) => {
       const body = JSON.parse(String(init?.body)) as { query: string; variables: Record<string, never> };
       const variables = body.variables as Record<string, never> & {
-        type?: string;
-        identifier?: { key: string };
         definition?: { type?: string; key?: string; validations?: { name: string; value: string }[] };
       };
       if (body.query.includes('metaobjectDefinitionCreate')) {
@@ -150,48 +256,27 @@ test('metaobject reference types resolve to Shopify definition IDs', async () =>
           },
         });
       }
-      if (body.query.includes('metaobjectDefinitionByType')) {
-        const type = String(variables.type);
-        return response({
-          data: {
-            metaobjectDefinitionByType: live.has(type) ? {
-              id: ids[type], type, name: type, description: null, displayNameKey: null,
-              access: { admin: 'MERCHANT_READ_WRITE', storefront: 'NONE' },
-              capabilities: { publishable: { enabled: false }, translatable: { enabled: false } },
-              fieldDefinitions: [{
-                key: 'title', name: 'Title', description: null,
-                type: { name: 'single_line_text_field' }, required: false, validations: [],
-              }],
-            } : null,
-          },
-        });
+      if (body.query.includes('metaobjectDefinitions(')) {
+        const title = {
+          key: 'title', name: 'Title', description: null,
+          type: { name: 'single_line_text_field' }, required: false, validations: [],
+        };
+        return response({ data: { metaobjectDefinitions: page(Object.entries(ids)
+          .filter(([type]) => live.has(type))
+          .map(([type, id]) => rawMetaobject(type, id, [title]))) } });
       }
-      const key = String(variables.identifier?.key);
-      return response({
-        data: {
-          metafieldDefinition: live.has(key) ? {
-            id: `gid://shopify/MetafieldDefinition/${key}`, namespace: 'custom', key, ownerType: 'PRODUCT',
-            name: key === 'faq_ref' ? 'Faq ref' : 'Any ref', description: null,
-            type: { name: types[key] }, validations: stored[key],
-            access: { admin: 'MERCHANT_READ_WRITE', storefront: 'PUBLIC_READ', customerAccount: 'NONE' },
-            capabilities: {
-              adminFilterable: { enabled: false }, analyticsQueryable: { enabled: false },
-              cartToOrderCopyable: { enabled: false }, smartCollectionCondition: { enabled: false },
-              uniqueValues: { enabled: false },
-            },
-            constraints: null, validationStatus: 'ALL_VALID', invalidCount: 0,
-          } : null,
-        },
-      });
+      return response({ data: { metafieldDefinitions: page(Object.keys(types)
+        .filter((key) => live.has(key))
+        .map((key) => rawMetafield(key, { type: { name: types[key] }, validations: stored[key] }))) } });
     },
   });
 
-  const result = await synchronize(client, desired, 'apply');
+  const result = await applied(client, desired);
   assert.deepEqual(sent.faq_ref, [{ name: 'metaobject_definition_id', value: ids.faq }]);
   assert.deepEqual(sent.any_ref, [
     { name: 'metaobject_definition_ids', value: JSON.stringify([ids.faq, ids.story]) },
   ]);
-  assert.equal(result.plan.conflicts, 0);
+  assert.equal(result.plan?.conflicts, 0);
   assert.deepEqual(result.created, [
     'metaobject:faq', 'metaobject:story',
     'metafield:PRODUCT:custom.any_ref', 'metafield:PRODUCT:custom.faq_ref',
@@ -239,38 +324,18 @@ test('updates can reference metaobjects created in the same run', async () => {
           data: { metaobjectDefinitionUpdate: { metaobjectDefinition: { id: articleId }, userErrors: [] } },
         });
       }
-      const type = String((body.variables as { type?: string }).type);
-      const shell = {
-        description: null, displayNameKey: null,
-        access: { admin: 'MERCHANT_READ_WRITE', storefront: 'NONE' },
-        capabilities: { publishable: { enabled: false }, translatable: { enabled: false } },
-      };
-      if (type === 'faq') {
-        return response({
-          data: {
-            metaobjectDefinitionByType: faqLive
-              ? { id: faqId, type, name: 'FAQ', fieldDefinitions: [titleField], ...shell }
-              : null,
-          },
-        });
-      }
       const faqRef = {
         key: 'faq', name: 'Faq', description: null, type: { name: 'metaobject_reference' },
         required: false, validations: [{ name: 'metaobject_definition_id', value: faqId }],
       };
-      return response({
-        data: {
-          metaobjectDefinitionByType: {
-            id: articleId, type, name: 'Article',
-            fieldDefinitions: articleUpdated ? [titleField, faqRef] : [titleField],
-            ...shell,
-          },
-        },
-      });
+      return response({ data: { metaobjectDefinitions: page([
+        ...(faqLive ? [rawMetaobject('faq', faqId, [titleField])] : []),
+        rawMetaobject('article', articleId, articleUpdated ? [titleField, faqRef] : [titleField]),
+      ]) } });
     },
   });
 
-  const result = await synchronize(client, desired, 'apply');
+  const result = await applied(client, desired);
   assert.deepEqual(calls, ['metaobjectDefinitionCreate', 'metaobjectDefinitionUpdate']);
   assert.equal(sentUpdate.id, articleId);
   assert.deepEqual(sentUpdate.definition?.fieldDefinitions, [{
@@ -296,11 +361,6 @@ test('metaobject field capabilities support read, create, and update', async () 
   let sentUpdate: { definition?: { fieldDefinitions?: unknown } } = {};
   let filterable = false;
   let faqLive = false;
-  const shell = {
-    description: null, displayNameKey: null,
-    access: { admin: 'MERCHANT_READ_WRITE', storefront: 'NONE' },
-    capabilities: { publishable: { enabled: false }, translatable: { enabled: false } },
-  };
   const client = new AdminClient({
     store: 'example.myshopify.com',
     token: 'shpat_x',
@@ -325,32 +385,18 @@ test('metaobject field capabilities support read, create, and update', async () 
           data: { metaobjectDefinitionUpdate: { metaobjectDefinition: { id: articleId }, userErrors: [] } },
         });
       }
-      const type = String((body.variables as { type?: string }).type);
       const titled = (key: string, name: string, enabled: boolean) => ({
         key, name, description: null, type: { name: 'single_line_text_field' },
         required: false, validations: [], capabilities: { adminFilterable: { enabled } },
       });
-      if (type === 'faq') {
-        return response({
-          data: {
-            metaobjectDefinitionByType: faqLive
-              ? { id: 'gid://shopify/MetaobjectDefinition/10', type, name: 'FAQ', ...shell, fieldDefinitions: [titled('question', 'Question', true)] }
-              : null,
-          },
-        });
-      }
-      return response({
-        data: {
-          metaobjectDefinitionByType: {
-            id: articleId, type, name: 'Article', ...shell,
-            fieldDefinitions: [titled('title', 'Title', filterable)],
-          },
-        },
-      });
+      return response({ data: { metaobjectDefinitions: page([
+        ...(faqLive ? [rawMetaobject('faq', 'gid://shopify/MetaobjectDefinition/10', [titled('question', 'Question', true)])] : []),
+        rawMetaobject('article', articleId, [titled('title', 'Title', filterable)]),
+      ]) } });
     },
   });
 
-  const result = await synchronize(client, desired, 'apply');
+  const result = await applied(client, desired);
   assert.deepEqual(sentCreate.definition?.fieldDefinitions, [{
     key: 'question', type: 'single_line_text_field', name: 'Question',
     capabilities: { adminFilterable: { enabled: true } },
@@ -380,7 +426,7 @@ test('apply creates metaobjects before metafields and verifies afterward', async
     async createMetaobject() { calls.push('metaobjectDefinitionCreate'); createdMetaobject = true; },
     async createMetafield() { calls.push('metafieldDefinitionCreate'); createdMetafield = true; },
   };
-  const result = await synchronize(fake as never, desired, 'apply');
+  const result = await applied(fake as never, desired);
   assert.deepEqual(calls, ['metaobjectDefinitionCreate', 'metafieldDefinitionCreate']);
   assert.deepEqual(result.created, ['metaobject:faq', 'metafield:PRODUCT:custom.faq_ref']);
 });

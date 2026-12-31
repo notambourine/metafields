@@ -1,7 +1,7 @@
 {
   "name": "@notambourine/metafields",
-  "version": "0.7.1",
-  "description": "Create-only Shopify custom-data schema CLI",
+  "version": "1.0.0",
+  "description": "Keep Shopify metafield and metaobject definitions in sync across stores from one TypeScript schema",
   "type": "module",
   "license": "MIT",
   "repository": {

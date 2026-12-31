@@ -2,22 +2,11 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import test from 'node:test';
 import { promisify } from 'node:util';
-import {
-  AdminClient,
-  blockedAdvice,
-  classifyDrift,
-  compileSchema,
-  defineSchema,
-  exitCodeForPlan,
-  field,
-  fleetExitCode,
-  metaobject,
-  planSchema,
-  synchronizeFleet,
-  type CompiledSchema,
-  type Connect,
-  type ExistingSchema,
-} from '../dist/index.js';
+import { compileSchema, defineSchema, field, metaobject, type CompiledSchema } from '../dist/index.js';
+import { AdminClient } from '../dist/admin.js';
+import { blockedAdvice, classifyDrift, deferred, written } from '../dist/changes.js';
+import { fleetExitCode, synchronizeFleet, type Connect } from '../dist/fleet.js';
+import { exitCodeForPlan, planSchema, type Drift, type DriftKind, type ExistingSchema } from '../dist/planner.js';
 
 function schema(): CompiledSchema {
   return compileSchema(defineSchema({
@@ -62,6 +51,8 @@ function restricted(): CompiledSchema {
     },
   }));
 }
+
+const messages = (drifts: readonly Drift[] = []) => drifts.map((drift) => drift.message);
 
 function drifted(): ExistingSchema {
   return {
@@ -123,11 +114,11 @@ test('enabling a metaobject field capability is safe; disabling requires force',
     metafields: [],
   });
   const enabling = classifyDrift(planSchema(desired(true), stored(false))).items[0];
-  assert.deepEqual(enabling?.applies, ['fields.question.capabilities.adminFilterable: expected true, found false']);
+  assert.deepEqual(messages(enabling?.applies), ['fields.question.capabilities.adminFilterable: expected true, found false']);
   assert.deepEqual(enabling?.needsForce, []);
   const disabling = classifyDrift(planSchema(desired(false), stored(true))).items[0];
   assert.deepEqual(disabling?.applies, []);
-  assert.deepEqual(disabling?.needsForce, ['fields.question.capabilities.adminFilterable: expected false, found true']);
+  assert.deepEqual(messages(disabling?.needsForce), ['fields.question.capabilities.adminFilterable: expected false, found true']);
 });
 
 test('classifyDrift separates applicable, forced, and blocked drift', () => {
@@ -140,17 +131,18 @@ test('classifyDrift separates applicable, forced, and blocked drift', () => {
   }
   const drift = classifyDrift(planSchema(restricted(), existing));
   const faq = drift.items.find((entry) => entry.item.kind === 'metaobject');
-  assert.deepEqual(faq?.applies, ['fields.answer: missing']);
+  assert.deepEqual(faq?.applies, [{ kind: 'field-missing', field: 'answer', message: 'fields.answer: missing' }]);
   assert.deepEqual(faq?.needsForce, []);
   const metafield = drift.items.find((entry) => entry.item.kind === 'metafield');
-  assert.deepEqual(metafield?.applies, ['capabilities.adminFilterable: expected true, found false']
+  assert.deepEqual(messages(metafield?.applies), ['capabilities.adminFilterable: expected true, found false']
     .map((reason) => `metafield:PRODUCT:custom.promo_text.${reason}`));
-  assert.deepEqual(metafield?.needsForce.map((reason) => reason.split(': ')[0]), [
-    'metafield:PRODUCT:custom.promo_text.access.storefront',
-  ]);
-  assert.deepEqual(metafield?.blocked.map((reason) => reason.includes('url') ? 'type' : 'values'), [
-    'type', 'values',
-  ]);
+  assert.deepEqual(metafield?.needsForce, [{
+    kind: 'access',
+    expected: 'NONE',
+    found: 'PUBLIC_READ',
+    message: 'metafield:PRODUCT:custom.promo_text.access.storefront: expected NONE, found PUBLIC_READ',
+  }]);
+  assert.deepEqual(metafield?.blocked.map((drift) => drift.kind), ['type', 'values-invalid']);
   assert.deepEqual([drift.applies, drift.needsForce, drift.blocked], [1, 0, 1]);
 });
 
@@ -161,7 +153,39 @@ test('IN_PROGRESS validation blocks all writes', () => {
   const drift = classifyDrift(planSchema(schema(), existing));
   const metafield = drift.items.find((entry) => entry.item.kind === 'metafield');
   assert.deepEqual([metafield?.applies, metafield?.needsForce], [[], []]);
-  assert.match(metafield?.blocked.join() ?? '', /validation is in progress/);
+  assert.match(messages(metafield?.blocked).join(), /validation is in progress/);
+});
+
+test('an unclassified kind of drift is never written, with or without --force', async () => {
+  const plan = planSchema(schema(), drifted());
+  const promo = plan.items.find((item) => item.kind === 'metafield');
+  promo?.reasons.push({ kind: 'something-new' as DriftKind, message: 'something new differs' });
+  const drift = classifyDrift(plan);
+  const entry = drift.items.find((item) => item.item.kind === 'metafield');
+  assert.deepEqual(messages(entry?.blocked), ['something new differs']);
+  assert.match(blockedAdvice(entry!.item, entry!.blocked[0]!).join(), /cannot classify/);
+  for (const force of [false, true]) {
+    assert.deepEqual(written(drift, force).map((item) => item.item.identity), ['metaobject:faq']);
+    assert.ok(deferred(drift, force).includes(entry!));
+  }
+});
+
+test('relaxing required is safe; adding it requires force', () => {
+  const desired = compileSchema(defineSchema({
+    metaobjects: { faq: metaobject({ name: 'FAQ', fields: { question: field.string({ required: true }) } }) },
+    metafields: {},
+  }));
+  const question = desired.metaobjects[0]!.fields[0]!;
+  const existing = (required: boolean): ExistingSchema => ({
+    metaobjects: [{
+      id: 'gid://shopify/MetaobjectDefinition/1', type: 'faq', name: 'FAQ',
+      fields: [{ key: 'question', name: 'Question', type: 'single_line_text_field', required, validations: [] }],
+    }],
+    metafields: [],
+  });
+  assert.deepEqual(classifyDrift(planSchema(desired, existing(false))).items[0]?.needsForce.map((item) => item.kind), ['required-add']);
+  question.required = false;
+  assert.deepEqual(classifyDrift(planSchema(desired, existing(true))).items[0]?.applies.map((item) => item.kind), ['required-relax']);
 });
 
 test('force-required drift defers its entire definition', async () => {
@@ -300,7 +324,7 @@ test('cosmetic drift applies by default and leaves the plan PRESENT', () => {
   assert.deepEqual(plan.items.map((item) => item.status), ['PRESENT', 'PRESENT']);
   assert.equal(exitCodeForPlan(plan), 0);
   const drift = classifyDrift(plan);
-  assert.deepEqual(drift.items.map((entry) => entry.applies), [
+  assert.deepEqual(drift.items.map((entry) => messages(entry.applies)), [
     ['metaobject:faq.name differs'], ['metafield:PRODUCT:custom.promo_text.name differs'],
   ]);
   assert.equal(drift.applies, 2);
@@ -376,7 +400,7 @@ test('field relabels send only the drifted label', async () => {
   assert.deepEqual(plan.items.map((item) => item.status), ['PRESENT', 'PRESENT']);
   assert.equal(exitCodeForPlan(plan), 0);
   const drift = classifyDrift(plan);
-  assert.deepEqual(drift.items.map((entry) => entry.applies), [
+  assert.deepEqual(drift.items.map((entry) => messages(entry.applies)), [
     ['fields.answer.name differs', 'fields.question.description differs'],
   ]);
   let variables: Record<string, unknown> = {};
@@ -401,7 +425,7 @@ test('operational updates include drifted labels only', async () => {
   const question = existing.metaobjects[0]?.fields[0];
   if (question) question.required = false;
   const drift = classifyDrift(planSchema(described(), existing));
-  assert.deepEqual(drift.items[0]?.needsForce, ['fields.question.required: expected true, found false']);
+  assert.deepEqual(messages(drift.items[0]?.needsForce), ['fields.question.required: expected true, found false']);
   let variables: Record<string, unknown> = {};
   const client = new AdminClient({
     store: 'a.myshopify.com', token: 'shpca_x',
@@ -454,9 +478,11 @@ test('blocked definitions explain why --force cannot help', () => {
   }
   const entry = classifyDrift(planSchema(schema(), existing)).items
     .find((item) => item.item.kind === 'metafield');
-  const advice = entry!.blocked.map((reason) => blockedAdvice(entry!.item, reason));
+  const advice = entry!.blocked.flatMap((drift) => blockedAdvice(entry!.item, drift));
   assert.deepEqual(advice, [
-    'Retyping definitions with stored values is unsupported. Use a migration.',
+    'We never change the type of an existing field. Declare a new field and copy the values to it.',
+    'To delete the old one, check that your live theme does not use it, then in Shopify go to',
+    'Settings > Metafields and metaobjects, open the field and click Delete. "Delete field only" keeps the values.',
     'Invalid stored values block schema updates. Correct the values.',
   ]);
 });

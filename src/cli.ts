@@ -1,36 +1,28 @@
 #!/usr/bin/env node
 import { mkdir, open, readFile, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
-import { AdminClient, DEFAULT_API_VERSION } from './admin.js';
+import { AdminClient } from './admin.js';
 import { readAppConfig } from './app-config.js';
 import { mintAccessToken } from './auth.js';
 import { fleetExitCode, synchronizeFleet, type Connect, type StoreTarget } from './fleet.js';
 import { generateSchemaModule } from './generator.js';
 import { descriptionViolations } from './limits.js';
-import { loadDefault, loadSchema } from './loader.js';
-import {
-  assertCompiledMigration,
-  compileMigration,
-  migrationExitCode,
-  MIGRATION_MARKER,
-  runMigration,
-} from './migration.js';
+import { loadSchema } from './loader.js';
 import { emitLiquidMetafields, isLiquidMetafieldsFile } from './liquid.js';
 import type { SyncMode } from './planner.js';
 import { pullSchema } from './pull.js';
 import { fleetReport, renderFleet } from './render.js';
-import { compileSchema, OWNER_TYPES, SCHEMA_MARKER, stringifyCanonical, type Owner } from './schema.js';
-import { doctorExitCode, runDoctor, type DoctorReport } from './doctor.js';
+import { OWNER_TYPES, stringifyCanonical, type Owner } from './schema.js';
 
 interface Arguments {
-  command: 'sync' | 'pull' | 'compile' | 'emit' | 'migrate' | 'doctor' | 'help' | 'version';
+  command: 'sync' | 'pull' | 'emit' | 'help' | 'version';
   positional: string[];
   values: Map<string, string[]>;
   flags: Set<string>;
 }
 
 const valueOptions = new Set([
-  'store', 'stores-from', 'client-id', 'app-config', 'api-version', 'owner', 'namespace', 'out',
+  'store', 'stores-from', 'client-id', 'app-config', 'owner', 'namespace', 'out',
 ]);
 const booleanOptions = new Set([
   'apply', 'force', 'dry-run', 'json', 'validate', 'metaobjects', 'all-owners', 'all-namespaces',
@@ -50,30 +42,9 @@ async function main(argv: string[]): Promise<number> {
   if (args.flags.has('force') && !args.flags.has('apply') && args.command !== 'emit') {
     throw new Error('--force requires --apply');
   }
-  if (args.command === 'compile') return compileCommand(args);
   if (args.command === 'emit') return emitCommand(args);
   if (args.command === 'pull') return pullCommand(args);
-  if (args.command === 'migrate') return migrateCommand(args);
-  if (args.command === 'doctor') return doctorCommand(args);
   return syncCommand(args);
-}
-
-// Doctor uses Shopify's public type registry; store operations do not depend on it.
-async function doctorCommand(args: Arguments): Promise<number> {
-  if (args.positional.length > 0) throw new Error('doctor accepts no positional arguments');
-  const report = await runDoctor(oneValue(args, 'api-version', false));
-  output(args, { installed: await packageVersion(), ...report }, renderDoctor(report));
-  return doctorExitCode(report);
-}
-
-function renderDoctor(report: DoctorReport): string {
-  const lines: string[] = [];
-  for (const check of report.checks) {
-    lines.push(`${check.ok ? 'OK  ' : 'FAIL'} ${check.summary}`);
-    for (const line of check.details) lines.push(`     ${line}`);
-  }
-  lines.push('');
-  return lines.join('\n');
 }
 
 async function syncCommand(args: Arguments): Promise<number> {
@@ -126,17 +97,6 @@ async function pullCommand(args: Arguments): Promise<number> {
   return 0;
 }
 
-async function compileCommand(args: Arguments): Promise<number> {
-  const path = onlyPositional(args, 'schema or migration module');
-  const value = await loadDefault(path);
-  let compiled: unknown;
-  if (isRecord(value) && value.__kind === SCHEMA_MARKER) compiled = compileSchema(value);
-  else if (isRecord(value) && value.__kind === MIGRATION_MARKER) compiled = compileMigration(value);
-  else throw new Error('default export is neither a schema nor a migration declaration');
-  await deliver(args, { key: 'compiled', value: compiled, text: stringifyCanonical(compiled) });
-  return 0;
-}
-
 async function emitCommand(args: Arguments): Promise<number> {
   const path = onlyPositional(args, 'schema module');
   if (!args.flags.has('liquid')) throw new Error('emit requires an output format: --liquid');
@@ -175,21 +135,6 @@ async function assertGeneratedTarget(target: string, force: boolean): Promise<vo
   }
 }
 
-async function migrateCommand(args: Arguments): Promise<number> {
-  const path = onlyPositional(args, 'compiled migration');
-  const migration = JSON.parse(await readFile(resolve(process.cwd(), path), 'utf8')) as unknown;
-  assertCompiledMigration(migration);
-  const mode = modeFrom(args);
-  const result = await runMigration(await clientFrom(args), migration, mode);
-  output(args, { mode, ...result }, [
-    `MIGRATION ${result.id}`,
-    `source=${result.source} pending=${result.pending} equal=${result.equal}`,
-    `invalid=${result.invalid} conflicts=${result.conflicts} applied=${result.applied}`,
-    '',
-  ].join('\n'));
-  return migrationExitCode(result);
-}
-
 function parseArguments(argv: string[]): Arguments {
   const values = new Map<string, string[]>();
   const flags = new Set<string>();
@@ -197,7 +142,7 @@ function parseArguments(argv: string[]): Arguments {
   let command: Arguments['command'] = 'sync';
   const rest = [...argv];
   const first = rest[0];
-  if (first && ['sync', 'pull', 'compile', 'emit', 'migrate', 'doctor', 'help', 'version'].includes(first)) {
+  if (first && ['sync', 'pull', 'emit', 'help', 'version'].includes(first)) {
     command = rest.shift() as Arguments['command'];
   }
   while (rest.length > 0) {
@@ -251,7 +196,6 @@ async function clientIdFrom(args: Arguments): Promise<string> {
 }
 
 async function connectorFrom(args: Arguments, storeCount: number): Promise<Connect> {
-  const apiVersion = oneValue(args, 'api-version', false) ?? DEFAULT_API_VERSION;
   // guarddog: read only the documented authentication variables.
   const clientId = await clientIdFrom(args);
   const clientSecret = process.env.SHOPIFY_APP_SECRET ?? ''; // guarddog: see above
@@ -259,13 +203,12 @@ async function connectorFrom(args: Arguments, storeCount: number): Promise<Conne
   if (clientId.length > 0 && clientSecret.length > 0) {
     return async (store) => new AdminClient({
       store,
-      apiVersion,
       token: await mintAccessToken({ store, clientId, clientSecret }),
     });
   }
   // Ignore incomplete app credentials when a static token can authenticate the command.
   if (token.length > 0 && storeCount === 1) {
-    return async (store) => new AdminClient({ store, token, apiVersion });
+    return async (store) => new AdminClient({ store, token });
   }
   if (clientId.length > 0 || clientSecret.length > 0) {
     throw new Error('app auth needs both --client-id (or SHOPIFY_APP_CLIENT_ID) and SHOPIFY_APP_SECRET');
@@ -284,7 +227,7 @@ function values(args: Arguments, name: string): string[] {
   return args.values.get(name) ?? [];
 }
 
-// Emit updates a cache; pull and compile never overwrite output.
+// Emit updates a cache; pull never overwrites output.
 async function writeOut(out: string, text: string, overwrite = false): Promise<void> {
   const path = resolve(process.cwd(), out);
   if (!overwrite) {
@@ -374,11 +317,7 @@ Usage:
   metafields <schema.ts> --store <a> --store <b> --stores-from <stores.txt> [--apply]
   metafields pull --store <store.myshopify.com> --owner <owner> --namespace <namespace>
                   [--metaobjects] [--out <schema.ts>]
-  metafields compile <schema-or-migration.ts> [--out <compiled.json>]
   metafields emit <schema.ts> --liquid [--out .shopify/metafields.json] [--force]
-  metafields migrate <compiled-migration.json> --store <store.myshopify.com>
-                     [--apply] [--dry-run] [--json]
-  metafields doctor [--api-version <YYYY-MM>] [--json]
 
 Options:
   --store <host>           Target store; repeat for a fleet
@@ -388,7 +327,6 @@ Options:
   --apply                  Make the store match the schema
   --force                  Apply updates that can break a live storefront or strand stored values
   --dry-run                Preview --apply writes without applying them
-  --api-version <YYYY-MM>  Shopify Admin API version (default: ${DEFAULT_API_VERSION})
   --all-owners             Pull every supported owner type
   --all-namespaces         Pull every merchant-owned namespace
   --liquid                 Emit Liquid editor metafield definitions

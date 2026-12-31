@@ -137,6 +137,8 @@ function normalizeField(
     for (const option of METAFIELD_ONLY_OPTIONS) {
       if (options[option] !== undefined) fail(`${path}.${option}`, 'cannot be declared on a metaobject field');
     }
+  } else if (options.required !== undefined) {
+    fail(`${path}.required`, 'cannot be declared on a metafield; Shopify always allows the value to be missing');
   }
   const normalized: CanonicalField = {
     key,
@@ -278,13 +280,6 @@ function dependencyOrder(
     }
   }
   return result;
-}
-
-export function assertCompiledSchema(value: unknown): asserts value is CompiledSchema {
-  if (!record(value) || value.format !== '@notambourine/metafields/schema-v1' ||
-      !Array.isArray(value.metaobjects) || !Array.isArray(value.metafields)) {
-    throw new Error('compiled input is not a @notambourine/metafields schema-v1 artifact');
-  }
 }
 
 export function stringifyCanonical(value: unknown): string {
