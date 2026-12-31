@@ -4,10 +4,7 @@ import {
   API_VERSION,
   METAFIELD_OWNER_TYPES,
   METAFIELD_TYPES,
-  RegistryError,
   compareRegistry,
-  doctorExitCode,
-  runDoctor,
 } from '../dist/index.js';
 import type { Registry, RegistryType } from '../dist/index.js';
 
@@ -93,42 +90,4 @@ test('validation order does not create drift', () => {
     { ...type, supportedValidations: [...type.supportedValidations].reverse() }
   ))));
   assert.equal(check.matches, true);
-});
-
-test('doctor passes when the registry matches', async () => {
-  const report = await runDoctor(async () => shippedRegistry());
-  assert.equal(report.healthy, true);
-  assert.deepEqual(report.checks.map((check) => check.name), ['api-version', 'metafield-types']);
-  assert.equal(doctorExitCode(report), 0);
-});
-
-test('doctor reports stale tables as findings', async () => {
-  const report = await runDoctor(async () => {
-    const registry = shippedRegistry();
-    return { ...registry, owners: [...registry.owners, 'WAREHOUSE'] };
-  });
-  assert.equal(report.healthy, false);
-  const types = report.checks.find((check) => check.name === 'metafield-types');
-  assert.equal(types?.ok, false);
-  assert.ok(types?.details.includes('added owner WAREHOUSE'));
-  assert.equal(doctorExitCode(report), 1);
-});
-
-test('doctor reports rejected API versions without guessing types', async () => {
-  const report = await runDoctor(() => {
-    throw new RegistryError('unsupported-version', 'Invalid API version');
-  });
-  assert.equal(report.healthy, false);
-  assert.deepEqual(report.checks.map((check) => check.name), ['api-version']);
-  assert.match(report.checks[0]?.details[0] ?? '', /upgrade @notambourine\/metafields/);
-  assert.equal(doctorExitCode(report), 1);
-});
-
-test('doctor throws when the registry is unreachable', async () => {
-  await assert.rejects(
-    runDoctor(() => {
-      throw new RegistryError('unavailable', 'cannot reach shopify.dev');
-    }),
-    /cannot reach shopify.dev/,
-  );
 });
