@@ -81,7 +81,7 @@ jobs:
           Closes automatically when the check next passes.
           EOF
           fi
-          gh issue create --label metafield-drift --title "$TITLE" \
+          gh issue create --label metafield-drift --assignee tomfuertes --title "$TITLE" \
             --body-file "${RUNNER_TEMP}/body.md"
 
       - if: steps.check.outputs.state == 'fresh'
@@ -93,3 +93,38 @@ jobs:
           for N in $(gh issue list --label metafield-drift --state open --json number -q '.[].number'); do
             gh issue close "$N" --comment 'The generated type table matches the Admin API again.'
           done
+
+      # Needs a fresh table: the script reads it as the pinned version's side of the diff.
+      - if: steps.check.outputs.state == 'fresh'
+        id: version
+        name: Look for a newer stable API version
+        run: node scripts/check-api-version.ts "${RUNNER_TEMP}/version.md" >>"$GITHUB_OUTPUT"
+
+      - if: steps.check.outputs.state == 'fresh'
+        name: Sync the API version issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          LATEST: ${{ steps.version.outputs.latest }}
+          NEWER: ${{ steps.version.outputs.newer }}
+        run: |
+          TITLE=''
+          if [ "$NEWER" = true ]; then TITLE="Shopify Admin API $LATEST is stable and newer than our pin"; fi
+          gh label create api-version --force --color fbca04 \
+            --description 'A newer stable Shopify Admin API version is available'
+
+          # An upgrade or a later version makes the open issue obsolete.
+          gh issue list --label api-version --state open --json number,title |
+            jq -r --arg title "$TITLE" '.[] | select(.title != $title) | .number' |
+            while read -r N; do
+              gh issue close "$N" --comment 'Superseded: the pin moved or a later version is stable.'
+            done
+
+          if [ -z "$TITLE" ]; then exit 0; fi
+          # Closed issues count, so closing one skips that version for good.
+          if gh issue list --label api-version --state all --limit 100 --json title |
+               jq -e --arg title "$TITLE" 'any(.[]; .title == $title)' >/dev/null; then
+            echo "An issue already covers $LATEST."
+            exit 0
+          fi
+          gh issue create --label api-version --assignee tomfuertes --title "$TITLE" \
+            --body-file "${RUNNER_TEMP}/version.md"
