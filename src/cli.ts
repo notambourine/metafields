@@ -7,23 +7,16 @@ import { mintAccessToken } from './auth.js';
 import { fleetExitCode, synchronizeFleet, type Connect, type StoreTarget } from './fleet.js';
 import { generateSchemaModule } from './generator.js';
 import { descriptionViolations } from './limits.js';
-import { loadDefault, loadSchema } from './loader.js';
-import {
-  assertCompiledMigration,
-  compileMigration,
-  migrationExitCode,
-  MIGRATION_MARKER,
-  runMigration,
-} from './migration.js';
+import { loadSchema } from './loader.js';
 import { emitLiquidMetafields, isLiquidMetafieldsFile } from './liquid.js';
 import type { SyncMode } from './planner.js';
 import { pullSchema } from './pull.js';
 import { fleetReport, renderFleet } from './render.js';
-import { compileSchema, OWNER_TYPES, SCHEMA_MARKER, stringifyCanonical, type Owner } from './schema.js';
+import { OWNER_TYPES, stringifyCanonical, type Owner } from './schema.js';
 import { doctorExitCode, runDoctor, type DoctorReport } from './doctor.js';
 
 interface Arguments {
-  command: 'sync' | 'pull' | 'compile' | 'emit' | 'migrate' | 'doctor' | 'help' | 'version';
+  command: 'sync' | 'pull' | 'compile' | 'emit' | 'doctor' | 'help' | 'version';
   positional: string[];
   values: Map<string, string[]>;
   flags: Set<string>;
@@ -53,7 +46,6 @@ async function main(argv: string[]): Promise<number> {
   if (args.command === 'compile') return compileCommand(args);
   if (args.command === 'emit') return emitCommand(args);
   if (args.command === 'pull') return pullCommand(args);
-  if (args.command === 'migrate') return migrateCommand(args);
   if (args.command === 'doctor') return doctorCommand(args);
   return syncCommand(args);
 }
@@ -127,12 +119,8 @@ async function pullCommand(args: Arguments): Promise<number> {
 }
 
 async function compileCommand(args: Arguments): Promise<number> {
-  const path = onlyPositional(args, 'schema or migration module');
-  const value = await loadDefault(path);
-  let compiled: unknown;
-  if (isRecord(value) && value.__kind === SCHEMA_MARKER) compiled = compileSchema(value);
-  else if (isRecord(value) && value.__kind === MIGRATION_MARKER) compiled = compileMigration(value);
-  else throw new Error('default export is neither a schema nor a migration declaration');
+  const path = onlyPositional(args, 'schema module');
+  const compiled = await loadSchema(path);
   await deliver(args, { key: 'compiled', value: compiled, text: stringifyCanonical(compiled) });
   return 0;
 }
@@ -175,21 +163,6 @@ async function assertGeneratedTarget(target: string, force: boolean): Promise<vo
   }
 }
 
-async function migrateCommand(args: Arguments): Promise<number> {
-  const path = onlyPositional(args, 'compiled migration');
-  const migration = JSON.parse(await readFile(resolve(process.cwd(), path), 'utf8')) as unknown;
-  assertCompiledMigration(migration);
-  const mode = modeFrom(args);
-  const result = await runMigration(await clientFrom(args), migration, mode);
-  output(args, { mode, ...result }, [
-    `MIGRATION ${result.id}`,
-    `source=${result.source} pending=${result.pending} equal=${result.equal}`,
-    `invalid=${result.invalid} conflicts=${result.conflicts} applied=${result.applied}`,
-    '',
-  ].join('\n'));
-  return migrationExitCode(result);
-}
-
 function parseArguments(argv: string[]): Arguments {
   const values = new Map<string, string[]>();
   const flags = new Set<string>();
@@ -197,7 +170,7 @@ function parseArguments(argv: string[]): Arguments {
   let command: Arguments['command'] = 'sync';
   const rest = [...argv];
   const first = rest[0];
-  if (first && ['sync', 'pull', 'compile', 'emit', 'migrate', 'doctor', 'help', 'version'].includes(first)) {
+  if (first && ['sync', 'pull', 'compile', 'emit', 'doctor', 'help', 'version'].includes(first)) {
     command = rest.shift() as Arguments['command'];
   }
   while (rest.length > 0) {
@@ -372,10 +345,8 @@ Usage:
   metafields <schema.ts> --store <a> --store <b> --stores-from <stores.txt> [--apply]
   metafields pull --store <store.myshopify.com> --owner <owner> --namespace <namespace>
                   [--metaobjects] [--out <schema.ts>]
-  metafields compile <schema-or-migration.ts> [--out <compiled.json>]
+  metafields compile <schema.ts> [--out <compiled.json>]
   metafields emit <schema.ts> --liquid [--out .shopify/metafields.json] [--force]
-  metafields migrate <compiled-migration.json> --store <store.myshopify.com>
-                     [--apply] [--dry-run] [--json]
   metafields doctor [--json]
 
 Options:

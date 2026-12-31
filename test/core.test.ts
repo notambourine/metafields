@@ -7,16 +7,13 @@ import { promisify } from 'node:util';
 import test from 'node:test';
 import {
   AdminClient,
-  compileMigration,
   compileSchema,
-  defineMigration,
   defineSchema,
   emitLiquidMetafields,
   exitCodeForPlan,
   field,
   metaobject,
   planSchema,
-  transforms,
 } from '../dist/index.js';
 import { FIELD_CAPABILITIES, METAOBJECT_FIELD_CAPABILITIES, type FieldCapability } from '../dist/types.js';
 import { generateSchemaModule } from '../dist/generator.js';
@@ -390,25 +387,6 @@ test('CLI emit writes metafields output without overwriting unrelated files', as
   await assert.rejects(run(), /is not a generated metafields file/);
   await run('--force');
   assert.match(await readFile(target, 'utf8'), /faq_ref/);
-});
-
-test('migration artifacts are copy-only and checksum protected', () => {
-  const expanded = defineSchema({
-    metaobjects: {},
-    metafields: { product: { custom: { old_url: field.string(), new_url: field.url() } } },
-  });
-  const compiled = compileMigration(defineMigration({
-    id: 'product-url-v1',
-    from: expanded.metafields.product.custom.old_url,
-    to: expanded.metafields.product.custom.new_url,
-    mode: 'copy',
-    transform: transforms.url({ allowedSchemes: ['http', 'https'], bareHost: 'reject', trim: true }),
-    onInvalid: 'fail',
-    onTargetConflict: 'fail',
-  }));
-  assert.equal(compiled.source.key, 'old_url');
-  assert.equal(compiled.target.type, 'url');
-  assert.match(compiled.checksum, /^[a-f0-9]{64}$/);
 });
 
 test('CLI validates without store credentials and emits one JSON result', async () => {

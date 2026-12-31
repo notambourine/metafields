@@ -144,11 +144,6 @@ export interface FieldDefinition<
   readonly options: FieldOptions;
   readonly validations: readonly Validation[];
   readonly targets: readonly Targets[];
-  readonly identity?: {
-    readonly owner: string;
-    readonly namespace: string;
-    readonly key: string;
-  };
   readonly __value?: Value;
   readonly __required?: Required;
 }

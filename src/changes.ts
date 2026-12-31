@@ -52,7 +52,7 @@ export function attribute(item: PlanItem, reason: string): string {
 export function blockedAdvice(item: PlanItem, reason: string): string {
   const path = attribute(item, reason);
   if (/(^|\.)type: expected /.test(path)) {
-    return 'Retyping definitions with stored values is unsupported. Use a migration.';
+    return 'Retyping a definition is unsupported. Declare a new field and copy the values.';
   }
   if (path.startsWith('stored values include ')) {
     return 'Invalid stored values block schema updates. Correct the values.';
@@ -75,7 +75,7 @@ function bucketFor(item: PlanItem, reason: string): Bucket {
   // Metaobject updates require the stored definition ID.
   if (item.kind === 'metaobject' && item.existing?.id === undefined) return 'blocked';
   const path = attribute(item, reason);
-  // Retypes require a migration.
+  // Shopify cannot retype a definition in place.
   if (/(^|\.)type: expected /.test(path)) return 'blocked';
   // Stored-value errors are data problems, not schema drift.
   if (path.startsWith('stored values include ')) return 'blocked';

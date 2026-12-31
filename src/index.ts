@@ -1,8 +1,6 @@
 export { defineSchema, field, metaobject } from './builders.js';
-export { defineMigration, transforms } from './migration.js';
 export { compileSchema, stringifyCanonical } from './schema.js';
 export { emitLiquidMetafields } from './liquid.js';
-export { compileMigration } from './migration.js';
 export { planSchema, exitCodeForPlan } from './planner.js';
 export { AdminClient, API_VERSION, applyPlan, planStore, synchronize } from './admin.js';
 export { GrantError, mintAccessToken } from './auth.js';
@@ -51,7 +49,6 @@ export type { TypeCheck, TypeDifference } from './type-check.js';
 export type { Registry, RegistryFailure, RegistryType } from './type-registry.js';
 export type { DoctorCheck, DoctorReport } from './doctor.js';
 export type { LiquidEmit, LiquidMetafield, LiquidMetafields } from './liquid.js';
-export type { CompiledMigration, MigrationResult } from './migration.js';
 export type { ExistingSchema, Plan, PlanItem, SyncMode } from './planner.js';
 export type { MintOptions } from './auth.js';
 export type { AppConfig } from './app-config.js';

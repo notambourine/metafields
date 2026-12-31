@@ -456,7 +456,7 @@ test('blocked definitions explain why --force cannot help', () => {
     .find((item) => item.item.kind === 'metafield');
   const advice = entry!.blocked.map((reason) => blockedAdvice(entry!.item, reason));
   assert.deepEqual(advice, [
-    'Retyping definitions with stored values is unsupported. Use a migration.',
+    'Retyping a definition is unsupported. Declare a new field and copy the values.',
     'Invalid stored values block schema updates. Correct the values.',
   ]);
 });

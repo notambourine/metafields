@@ -267,7 +267,7 @@ test('blocked definitions retain reasons and --force guidance', async () => {
     'STORE a.myshopify.com',
     'BLOCKED metafield:PRODUCT:custom.promo_text single_line_text_field',
     '  metafield:PRODUCT:custom.promo_text.type: expected single_line_text_field, found url',
-    '  Retyping definitions with stored values is unsupported. Use a migration.',
+    '  Retyping a definition is unsupported. Declare a new field and copy the values.',
     '',
   ].join('\n'));
 });
