@@ -397,27 +397,6 @@ test('CLI validates without store credentials and emits one JSON result', async 
   assert.deepEqual(JSON.parse(stdout), { status: 'valid', metaobjects: 1, metafields: 1 });
 });
 
-test('CLI compile returns one JSON object and preserves existing output', async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'metafields-compile-'));
-  const run = (...extra: string[]) => execFileAsync(process.execPath, [
-    './dist/cli.js', 'compile', './test/fixture-schema.ts', ...extra,
-  ]);
-  const format = '@notambourine/metafields/schema-v1';
-
-  const streamed = await run('--json');
-  assert.equal(streamed.stderr, '');
-  assert.equal((JSON.parse(streamed.stdout) as { compiled: { format: string } }).compiled.format, format);
-
-  const target = join(directory, 'compiled.json');
-  const written = await run('--out', target, '--json');
-  assert.deepEqual(JSON.parse(written.stdout), { status: 'written', out: target });
-  assert.equal((JSON.parse(await readFile(target, 'utf8')) as { format: string }).format, format);
-
-  const plain = join(directory, 'plain.json');
-  assert.equal((await run('--out', plain)).stdout, `WROTE ${plain}\n`);
-  await assert.rejects(run('--out', plain), /EEXIST/);
-});
-
 test('CLI emit reports omissions in JSON or stderr', async () => {
   const run = (...extra: string[]) => execFileAsync(process.execPath, [
     './dist/cli.js', 'emit', './test/fixture-skipped.ts', '--liquid', ...extra,

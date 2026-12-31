@@ -16,7 +16,7 @@ import { OWNER_TYPES, stringifyCanonical, type Owner } from './schema.js';
 import { doctorExitCode, runDoctor, type DoctorReport } from './doctor.js';
 
 interface Arguments {
-  command: 'sync' | 'pull' | 'compile' | 'emit' | 'doctor' | 'help' | 'version';
+  command: 'sync' | 'pull' | 'emit' | 'doctor' | 'help' | 'version';
   positional: string[];
   values: Map<string, string[]>;
   flags: Set<string>;
@@ -43,7 +43,6 @@ async function main(argv: string[]): Promise<number> {
   if (args.flags.has('force') && !args.flags.has('apply') && args.command !== 'emit') {
     throw new Error('--force requires --apply');
   }
-  if (args.command === 'compile') return compileCommand(args);
   if (args.command === 'emit') return emitCommand(args);
   if (args.command === 'pull') return pullCommand(args);
   if (args.command === 'doctor') return doctorCommand(args);
@@ -118,13 +117,6 @@ async function pullCommand(args: Arguments): Promise<number> {
   return 0;
 }
 
-async function compileCommand(args: Arguments): Promise<number> {
-  const path = onlyPositional(args, 'schema module');
-  const compiled = await loadSchema(path);
-  await deliver(args, { key: 'compiled', value: compiled, text: stringifyCanonical(compiled) });
-  return 0;
-}
-
 async function emitCommand(args: Arguments): Promise<number> {
   const path = onlyPositional(args, 'schema module');
   if (!args.flags.has('liquid')) throw new Error('emit requires an output format: --liquid');
@@ -170,7 +162,7 @@ function parseArguments(argv: string[]): Arguments {
   let command: Arguments['command'] = 'sync';
   const rest = [...argv];
   const first = rest[0];
-  if (first && ['sync', 'pull', 'compile', 'emit', 'doctor', 'help', 'version'].includes(first)) {
+  if (first && ['sync', 'pull', 'emit', 'doctor', 'help', 'version'].includes(first)) {
     command = rest.shift() as Arguments['command'];
   }
   while (rest.length > 0) {
@@ -255,7 +247,7 @@ function values(args: Arguments, name: string): string[] {
   return args.values.get(name) ?? [];
 }
 
-// Emit updates a cache; pull and compile never overwrite output.
+// Emit updates a cache; pull never overwrites output.
 async function writeOut(out: string, text: string, overwrite = false): Promise<void> {
   const path = resolve(process.cwd(), out);
   if (!overwrite) {
@@ -345,7 +337,6 @@ Usage:
   metafields <schema.ts> --store <a> --store <b> --stores-from <stores.txt> [--apply]
   metafields pull --store <store.myshopify.com> --owner <owner> --namespace <namespace>
                   [--metaobjects] [--out <schema.ts>]
-  metafields compile <schema.ts> [--out <compiled.json>]
   metafields emit <schema.ts> --liquid [--out .shopify/metafields.json] [--force]
   metafields doctor [--json]
 
