@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { mkdir, open, readFile, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
-import { AdminClient, DEFAULT_API_VERSION } from './admin.js';
+import { AdminClient } from './admin.js';
 import { readAppConfig } from './app-config.js';
 import { mintAccessToken } from './auth.js';
 import { fleetExitCode, synchronizeFleet, type Connect, type StoreTarget } from './fleet.js';
@@ -30,7 +30,7 @@ interface Arguments {
 }
 
 const valueOptions = new Set([
-  'store', 'stores-from', 'client-id', 'app-config', 'api-version', 'owner', 'namespace', 'out',
+  'store', 'stores-from', 'client-id', 'app-config', 'owner', 'namespace', 'out',
 ]);
 const booleanOptions = new Set([
   'apply', 'force', 'dry-run', 'json', 'validate', 'metaobjects', 'all-owners', 'all-namespaces',
@@ -61,7 +61,7 @@ async function main(argv: string[]): Promise<number> {
 // Doctor uses Shopify's public type registry; store operations do not depend on it.
 async function doctorCommand(args: Arguments): Promise<number> {
   if (args.positional.length > 0) throw new Error('doctor accepts no positional arguments');
-  const report = await runDoctor(oneValue(args, 'api-version', false));
+  const report = await runDoctor();
   output(args, { installed: await packageVersion(), ...report }, renderDoctor(report));
   return doctorExitCode(report);
 }
@@ -251,7 +251,6 @@ async function clientIdFrom(args: Arguments): Promise<string> {
 }
 
 async function connectorFrom(args: Arguments, storeCount: number): Promise<Connect> {
-  const apiVersion = oneValue(args, 'api-version', false) ?? DEFAULT_API_VERSION;
   // guarddog: read only the documented authentication variables.
   const clientId = await clientIdFrom(args);
   const clientSecret = process.env.SHOPIFY_APP_SECRET ?? ''; // guarddog: see above
@@ -259,13 +258,12 @@ async function connectorFrom(args: Arguments, storeCount: number): Promise<Conne
   if (clientId.length > 0 && clientSecret.length > 0) {
     return async (store) => new AdminClient({
       store,
-      apiVersion,
       token: await mintAccessToken({ store, clientId, clientSecret }),
     });
   }
   // Ignore incomplete app credentials when a static token can authenticate the command.
   if (token.length > 0 && storeCount === 1) {
-    return async (store) => new AdminClient({ store, token, apiVersion });
+    return async (store) => new AdminClient({ store, token });
   }
   if (clientId.length > 0 || clientSecret.length > 0) {
     throw new Error('app auth needs both --client-id (or SHOPIFY_APP_CLIENT_ID) and SHOPIFY_APP_SECRET');
@@ -378,7 +376,7 @@ Usage:
   metafields emit <schema.ts> --liquid [--out .shopify/metafields.json] [--force]
   metafields migrate <compiled-migration.json> --store <store.myshopify.com>
                      [--apply] [--dry-run] [--json]
-  metafields doctor [--api-version <YYYY-MM>] [--json]
+  metafields doctor [--json]
 
 Options:
   --store <host>           Target store; repeat for a fleet
@@ -388,7 +386,6 @@ Options:
   --apply                  Make the store match the schema
   --force                  Apply updates that can break a live storefront or strand stored values
   --dry-run                Preview --apply writes without applying them
-  --api-version <YYYY-MM>  Shopify Admin API version (default: ${DEFAULT_API_VERSION})
   --all-owners             Pull every supported owner type
   --all-namespaces         Pull every merchant-owned namespace
   --liquid                 Emit Liquid editor metafield definitions

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { AdminClient, synchronize } from '../dist/index.js';
+import { AdminClient, API_VERSION, synchronize } from '../dist/index.js';
 import { compileSchema, defineSchema, field, metaobject } from '../dist/index.js';
 
 function response(data: unknown, status = 200): Response {
@@ -22,6 +22,23 @@ test('reads retry transient HTTP errors and redact tokens', async () => {
   });
   const data = await client.request<{ shop: { id: string } }>('query { shop { id } }');
   assert.equal(data.shop.id, 'gid://shopify/Shop/1');
+  assert.equal(attempts, 2);
+});
+
+test('a response from another API version stops the run without a retry', async () => {
+  let served = API_VERSION;
+  let attempts = 0;
+  const client = new AdminClient({
+    store: 'example.myshopify.com', token: 'shpat_x', retries: 1,
+    fetch: async (input) => {
+      attempts += 1;
+      assert.ok(String(input).includes(`/admin/api/${API_VERSION}/`));
+      return Response.json({ data: { ok: true } }, { headers: { 'x-shopify-api-version': served } });
+    },
+  });
+  assert.deepEqual(await client.request('query { ok }'), { ok: true });
+  served = '2099-01';
+  await assert.rejects(client.request('query { ok }'), /served API version 2099-01.*upgrade @notambourine\/metafields/);
   assert.equal(attempts, 2);
 });
 

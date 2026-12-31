@@ -94,8 +94,10 @@ type Faq = InferMetaobjects<typeof schema>['faq'];
 | Sync a fleet | `npx metafields schema.ts --store a.myshopify.com --stores-from stores.txt --apply` |
 | Pull selected store definitions | `npx metafields pull --store example.myshopify.com --owner product --namespace custom --metaobjects --out schema.ts` |
 | Emit Liquid editor metadata | `npx metafields emit schema.ts --liquid --out .shopify/metafields.json` |
-| Check the Shopify API type registry | `npx metafields doctor --api-version 2026-07` |
+| Check the Shopify API type registry | `npx metafields doctor` |
 | Print all commands and options | `npx metafields --help` |
+
+Each package release targets one Shopify Admin API version, so types and store requests always agree. The version is not configurable. If Shopify has retired it, store commands stop and ask you to upgrade the package.
 
 Fleet files contain one store per line and support `#` comments. Unreachable explicit stores fail. Swept stores without the app report `NOT-INSTALLED` without failing the fleet.
 
@@ -138,4 +140,4 @@ npx metafields migrate migration.json --store example.myshopify.com
 npx metafields migrate migration.json --store example.myshopify.com --apply
 ```
 
-This `0.x` package is prerelease quality. Verify scopes and behavior on a development store before production use.
+Verify scopes and behavior on a development store before production use.

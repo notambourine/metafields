@@ -3,7 +3,7 @@
 // issue body to the path given as the first argument when there is one to file.
 
 import { writeFile } from 'node:fs/promises';
-import { DEFAULT_API_VERSION } from '../dist/admin.js';
+import { API_VERSION } from '../dist/admin.js';
 import { compareRegistry, type TypeDifference } from '../dist/type-check.js';
 import { fetchRegistry } from '../dist/type-registry.js';
 
@@ -29,7 +29,7 @@ async function query<T>(version: string, document: string): Promise<T> {
 
 async function latestStable(): Promise<string> {
   const { publicApiVersions } = await query<{ publicApiVersions: { handle: string; supported: boolean }[] }>(
-    DEFAULT_API_VERSION,
+    API_VERSION,
     '{ publicApiVersions { handle supported } }',
   );
   // Release candidates and `unstable` report supported: false.
@@ -62,14 +62,14 @@ function describe(noun: string, difference: TypeDifference): string {
 
 const latest = await latestStable();
 console.log(`latest=${latest}`);
-console.log(`pinned=${DEFAULT_API_VERSION}`);
-console.log(`newer=${String(latest > DEFAULT_API_VERSION)}`);
+console.log(`pinned=${API_VERSION}`);
+console.log(`newer=${String(latest > API_VERSION)}`);
 
 const out = process.argv[2];
-if (latest > DEFAULT_API_VERSION && out !== undefined) {
+if (latest > API_VERSION && out !== undefined) {
   const [registry, before, after] = await Promise.all([
     fetchRegistry(latest),
-    capabilities(DEFAULT_API_VERSION),
+    capabilities(API_VERSION),
     capabilities(latest),
   ]);
   // The bundled table stands in for the pinned version; the freshness step has just proved it.
@@ -81,7 +81,7 @@ if (latest > DEFAULT_API_VERSION && out !== undefined) {
     ...[...before].filter((name) => !after.has(name)).map((name) => `- removed ${name}`),
   ];
   await writeFile(out, [
-    `Shopify's latest stable Admin API is ${latest}. The CLI defaults to ${DEFAULT_API_VERSION}.`,
+    `Shopify's latest stable Admin API is ${latest}. The CLI is built for ${API_VERSION}.`,
     '',
     ...(differences.length > 0
       ? ['Differences in what a schema can declare:', '', ...differences]
@@ -89,7 +89,7 @@ if (latest > DEFAULT_API_VERSION && out !== undefined) {
     '',
     `This does not cover every API change. Read the [${latest} release notes](https://shopify.dev/changelog/release-notes/${latest}) before moving the pin.`,
     '',
-    `To upgrade, change \`DEFAULT_API_VERSION\` in \`src/admin.ts\`, run \`npm run generate:metafield-types\`, and bump the package version. To skip ${latest}, close this issue; it is not filed again.`,
+    `To upgrade, change \`API_VERSION\` in \`src/admin.ts\`, run \`npm run generate:metafield-types\`, and bump the package version. To skip ${latest}, close this issue; it is not filed again.`,
     '',
   ].join('\n'));
 }

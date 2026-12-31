@@ -13,7 +13,7 @@ import {
 } from './changes.js';
 import { toPortableField, toStoreField, toStoreMetaobject } from './references.js';
 
-export const DEFAULT_API_VERSION = '2026-07';
+export const API_VERSION = '2026-10';
 
 export class AdminError extends Error {
   readonly requestId?: string;
@@ -57,7 +57,6 @@ function isThrottled(errors: readonly GraphqlError[]): boolean {
 export interface AdminClientOptions {
   store: string;
   token: string;
-  apiVersion?: string;
   timeoutMs?: number;
   retries?: number;
   fetch?: typeof globalThis.fetch;
@@ -65,7 +64,6 @@ export interface AdminClientOptions {
 
 export class AdminClient {
   readonly store: string;
-  readonly apiVersion: string;
   readonly endpoint: string;
   readonly #token: string;
   readonly #timeoutMs: number;
@@ -76,14 +74,9 @@ export class AdminClient {
 
   constructor(options: AdminClientOptions) {
     const store = normalizeStore(options.store);
-    const apiVersion = options.apiVersion ?? DEFAULT_API_VERSION;
-    if (!/^20\d{2}-(01|04|07|10)$/.test(apiVersion)) {
-      throw new AdminError('API version must use YYYY-01, YYYY-04, YYYY-07, or YYYY-10');
-    }
     if (options.token.length === 0) throw new AdminError('an Admin access token is required');
     this.store = store;
-    this.apiVersion = apiVersion;
-    this.endpoint = `https://${store}/admin/api/${apiVersion}/graphql.json`;
+    this.endpoint = `https://${store}/admin/api/${API_VERSION}/graphql.json`;
     this.#token = options.token;
     this.#timeoutMs = options.timeoutMs ?? 20_000;
     this.#retries = options.retries ?? 3;
@@ -115,6 +108,14 @@ export class AdminClient {
             continue;
           }
           throw new AdminError(`Shopify Admin API returned HTTP ${response.status}`, requestId);
+        }
+        // Shopify answers a retired version with the oldest supported one instead of failing.
+        const served = response.headers.get('x-shopify-api-version');
+        if (served !== null && served !== API_VERSION) {
+          throw new AdminError(
+            `Shopify served API version ${served} instead of ${API_VERSION}; upgrade @notambourine/metafields`,
+            requestId,
+          );
         }
         const envelope = await response.json() as GraphqlEnvelope<T>;
         if (envelope.errors?.length) {

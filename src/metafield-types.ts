@@ -1,4 +1,4 @@
-// Generated from the Admin API 2026-07 by scripts/generate-metafield-types.ts. Do not edit.
+// Generated from the Admin API 2026-10 by scripts/generate-metafield-types.ts. Do not edit.
 // Run `npm run generate:metafield-types` to refresh it.
 
 export interface MetafieldTypeInfo {

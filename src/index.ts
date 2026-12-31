@@ -4,7 +4,7 @@ export { compileSchema, stringifyCanonical } from './schema.js';
 export { emitLiquidMetafields } from './liquid.js';
 export { compileMigration } from './migration.js';
 export { planSchema, exitCodeForPlan } from './planner.js';
-export { AdminClient, DEFAULT_API_VERSION, applyPlan, planStore, synchronize } from './admin.js';
+export { AdminClient, API_VERSION, applyPlan, planStore, synchronize } from './admin.js';
 export { GrantError, mintAccessToken } from './auth.js';
 export { readAppConfig } from './app-config.js';
 export { fleetExitCode, synchronizeFleet } from './fleet.js';

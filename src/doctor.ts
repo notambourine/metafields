@@ -1,5 +1,5 @@
 
-import { DEFAULT_API_VERSION } from './admin.js';
+import { API_VERSION } from './admin.js';
 import { compareRegistry } from './type-check.js';
 import { fetchRegistry, RegistryError, type Registry } from './type-registry.js';
 
@@ -18,28 +18,21 @@ export interface DoctorReport {
 
 export type FetchRegistry = (version: string) => Promise<Registry>;
 
-function report(version: string, checks: DoctorCheck[]): DoctorReport {
-  return { version, healthy: checks.every((check) => check.ok), checks };
+function report(checks: DoctorCheck[]): DoctorReport {
+  return { version: API_VERSION, healthy: checks.every((check) => check.ok), checks };
 }
 
-export async function runDoctor(
-  version: string = DEFAULT_API_VERSION,
-  fetch: FetchRegistry = fetchRegistry,
-): Promise<DoctorReport> {
+export async function runDoctor(fetch: FetchRegistry = fetchRegistry): Promise<DoctorReport> {
   let registry: Registry;
   try {
-    registry = await fetch(version);
+    registry = await fetch(API_VERSION);
   } catch (error) {
     if (error instanceof RegistryError && error.kind === 'unsupported-version') {
-      return report(version, [{
+      return report([{
         name: 'api-version',
         ok: false,
-        summary: `Shopify rejects API version ${version}`,
-        details: [
-          version === DEFAULT_API_VERSION
-            ? 'DEFAULT_API_VERSION is unsupported; upgrade @notambourine/metafields'
-            : 'pass a supported version with --api-version',
-        ],
+        summary: `Shopify rejects API version ${API_VERSION}`,
+        details: ['upgrade @notambourine/metafields'],
       }]);
     }
     throw error;
@@ -50,23 +43,22 @@ export async function runDoctor(
     ...types.types.map((difference) => detail(difference.kind, 'type', difference.name, difference.detail)),
     ...types.owners.map((difference) => detail(difference.kind, 'owner', difference.name, difference.detail)),
   ];
-  return report(version, [
+  return report([
     {
       name: 'api-version',
       ok: true,
-      summary: `api version ${version} is supported`,
+      summary: `api version ${API_VERSION} is supported`,
       details: [],
     },
     {
       name: 'metafield-types',
       ok: types.matches,
       summary: types.matches
-        ? `type table matches the Admin API ${version}`
-        : `type table differs from the Admin API ${version}`,
-      // A nondefault version mismatch does not imply stale bundled metadata.
-      details: types.matches ? [] : [...differences, version === DEFAULT_API_VERSION
-        ? 'upgrade @notambourine/metafields or report stale metadata in the current release'
-        : `bundled registry uses ${DEFAULT_API_VERSION}; requested ${version}`],
+        ? `type table matches the Admin API ${API_VERSION}`
+        : `type table differs from the Admin API ${API_VERSION}`,
+      details: types.matches
+        ? []
+        : [...differences, 'upgrade @notambourine/metafields or report stale metadata in the current release'],
     },
   ]);
 }

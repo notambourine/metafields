@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  DEFAULT_API_VERSION,
+  API_VERSION,
   METAFIELD_OWNER_TYPES,
   METAFIELD_TYPES,
   RegistryError,
@@ -18,7 +18,7 @@ function shippedRegistry(): Registry {
     supportsDefinitionMigrations: info.migratable,
     supportedValidations: info.validations.map((validation) => ({ name: validation, type: 'string' })),
   }));
-  return { version: '2026-07', types, owners: [...METAFIELD_OWNER_TYPES] };
+  return { version: API_VERSION, types, owners: [...METAFIELD_OWNER_TYPES] };
 }
 
 function withTypes(types: RegistryType[]): Registry {
@@ -96,14 +96,14 @@ test('validation order does not create drift', () => {
 });
 
 test('doctor passes when the registry matches', async () => {
-  const report = await runDoctor(DEFAULT_API_VERSION, async () => shippedRegistry());
+  const report = await runDoctor(async () => shippedRegistry());
   assert.equal(report.healthy, true);
   assert.deepEqual(report.checks.map((check) => check.name), ['api-version', 'metafield-types']);
   assert.equal(doctorExitCode(report), 0);
 });
 
 test('doctor reports stale tables as findings', async () => {
-  const report = await runDoctor(DEFAULT_API_VERSION, async () => {
+  const report = await runDoctor(async () => {
     const registry = shippedRegistry();
     return { ...registry, owners: [...registry.owners, 'WAREHOUSE'] };
   });
@@ -115,27 +115,20 @@ test('doctor reports stale tables as findings', async () => {
 });
 
 test('doctor reports rejected API versions without guessing types', async () => {
-  const report = await runDoctor('2019-01', () => {
+  const report = await runDoctor(() => {
     throw new RegistryError('unsupported-version', 'Invalid API version');
   });
   assert.equal(report.healthy, false);
   assert.deepEqual(report.checks.map((check) => check.name), ['api-version']);
+  assert.match(report.checks[0]?.details[0] ?? '', /upgrade @notambourine\/metafields/);
   assert.equal(doctorExitCode(report), 1);
 });
 
 test('doctor throws when the registry is unreachable', async () => {
   await assert.rejects(
-    runDoctor(DEFAULT_API_VERSION, () => {
+    runDoctor(() => {
       throw new RegistryError('unavailable', 'cannot reach shopify.dev');
     }),
     /cannot reach shopify.dev/,
   );
-});
-
-test('doctor attributes rejected default and explicit API versions', async () => {
-  const fail = () => { throw new RegistryError('unsupported-version', 'Invalid API version'); };
-  const pinned = await runDoctor(DEFAULT_API_VERSION, fail);
-  const chosen = await runDoctor('2019-01', fail);
-  assert.match(pinned.checks[0]?.details[0] ?? '', /upgrade @notambourine\/metafields/);
-  assert.match(chosen.checks[0]?.details[0] ?? '', /--api-version/);
 });
