@@ -47,7 +47,7 @@ export type { MetafieldOwnerType, MetafieldTypeInfo, MetafieldTypeName } from '.
 export type { TypeCheck, TypeDifference } from './type-check.js';
 export type { Registry, RegistryFailure, RegistryType } from './type-registry.js';
 export type { LiquidEmit, LiquidMetafield, LiquidMetafields } from './liquid.js';
-export type { ExistingSchema, Plan, PlanItem, SyncMode } from './planner.js';
+export type { Drift, ExistingSchema, Plan, PlanItem, SyncMode } from './planner.js';
 export type { MintOptions } from './auth.js';
 export type { AppConfig } from './app-config.js';
 export type { Connect, FleetOptions, FleetResult, StoreOutcome, StoreTarget } from './fleet.js';

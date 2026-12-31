@@ -144,7 +144,7 @@ test('planner creates missing definitions and detects operational and cosmetic d
   const drift = planSchema(desired, existing);
   assert.equal(drift.conflicts, 1);
   assert.equal(drift.notices, 1);
-  assert.match(drift.items.find((item) => item.identity.includes('promo_text'))?.reasons[0] ?? '', /expected single_line_text_field, found url/);
+  assert.match(drift.items.find((item) => item.identity.includes('promo_text'))?.reasons[0]?.message ?? '', /expected single_line_text_field, found url/);
 });
 
 test('planner treats stored-value validation states as conflict and indeterminate', () => {

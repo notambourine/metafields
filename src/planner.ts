@@ -41,6 +41,33 @@ export interface ExistingSchema {
   metafields: ExistingMetafield[];
 }
 
+// A kind that changes risk by direction is split, so `src/changes.ts` can classify on kind alone.
+export type DriftKind =
+  | 'name'
+  | 'description'
+  | 'displayNameKey'
+  | 'field-missing'
+  | 'type'
+  | 'validations'
+  | 'constraints'
+  | 'access'
+  | 'capability-enable'
+  | 'capability-disable'
+  | 'required-add'
+  | 'required-relax'
+  | 'values-invalid'
+  | 'values-validating';
+
+export interface Drift {
+  kind: DriftKind;
+  // The metaobject field that drifted; absent when the definition itself did.
+  field?: string;
+  expected?: unknown;
+  found?: unknown;
+  // For display only. Decide from the other properties, never from this text.
+  message: string;
+}
+
 export type PlanStatus = 'CREATE' | 'PRESENT' | 'CONFLICT' | 'INDETERMINATE';
 
 export type SyncMode = 'dry-run' | 'apply';
@@ -49,8 +76,8 @@ export interface PlanItem {
   kind: 'metaobject' | 'metafield';
   identity: string;
   status: PlanStatus;
-  reasons: string[];
-  notices: string[];
+  reasons: Drift[];
+  notices: Drift[];
   desired: CanonicalMetaobject | CanonicalMetafield;
   existing?: ExistingMetaobject | ExistingMetafield;
 }
@@ -103,17 +130,32 @@ function normalizedValidations(values: readonly { name: string; value: string }[
     .sort((a, b) => a.name.localeCompare(b.name) || a.value.localeCompare(b.value)));
 }
 
+function mismatch(kind: DriftKind, path: string, expected: unknown, found: unknown): Drift {
+  return { kind, expected, found, message: `${path}: expected ${String(expected)}, found ${String(found)}` };
+}
+
 function compareDeclared(
-  label: string,
+  path: string,
   desired: Record<string, string | boolean> | undefined,
   existing: Record<string, string | boolean | null> | undefined,
-  reasons: string[],
-): void {
-  if (!desired) return;
-  for (const [key, expected] of Object.entries(desired)) {
-    const actual = existing?.[key];
-    if (actual !== expected) reasons.push(`${label}.${key}: expected ${String(expected)}, found ${String(actual)}`);
-  }
+  kindOf: (expected: string | boolean) => DriftKind,
+): Drift[] {
+  return Object.entries(desired ?? {})
+    .filter(([key, expected]) => existing?.[key] !== expected)
+    .map(([key, expected]) => mismatch(kindOf(expected), `${path}.${key}`, expected, existing?.[key]));
+}
+
+function compareAccess(path: string, desired: CanonicalField['access'], existing: ExistingField['access']): Drift[] {
+  return compareDeclared(path, desired, existing, () => 'access');
+}
+
+function compareCapabilities(
+  path: string,
+  desired: CanonicalField['capabilities'],
+  existing: ExistingField['capabilities'],
+): Drift[] {
+  return compareDeclared(path, desired, existing,
+    (expected) => expected === true ? 'capability-enable' : 'capability-disable');
 }
 
 function compareField(
@@ -122,25 +164,35 @@ function compareField(
   path: string,
   // The Admin API stores `required` only for metaobject fields.
   comparesRequired = true,
-): string[] {
-  const reasons: string[] = [];
+): Drift[] {
+  const reasons: Drift[] = [];
   if (typeName(existing.type) !== desired.type) {
-    reasons.push(`${path}.type: expected ${desired.type}, found ${typeName(existing.type)}`);
+    reasons.push(mismatch('type', `${path}.type`, desired.type, typeName(existing.type)));
   }
   if (normalizedValidations(existing.validations) !== normalizedValidations(desired.validations)) {
-    reasons.push(`${path}.validations differ`);
+    reasons.push({
+      kind: 'validations',
+      expected: desired.validations,
+      found: existing.validations ?? [],
+      message: `${path}.validations differ`,
+    });
   }
   if (comparesRequired && desired.required !== undefined && Boolean(existing.required) !== desired.required) {
-    reasons.push(`${path}.required: expected ${String(desired.required)}, found ${String(Boolean(existing.required))}`);
+    reasons.push(mismatch(desired.required ? 'required-add' : 'required-relax',
+      `${path}.required`, desired.required, Boolean(existing.required)));
   }
-  compareDeclared(`${path}.access`, desired.access, existing.access, reasons);
-  compareDeclared(`${path}.capabilities`, desired.capabilities, existing.capabilities, reasons);
+  reasons.push(
+    ...compareAccess(`${path}.access`, desired.access, existing.access),
+    ...compareCapabilities(`${path}.capabilities`, desired.capabilities, existing.capabilities),
+  );
   if (desired.constraints !== undefined) {
     const actual = existing.constraints
       ? { key: existing.constraints.key, values: [...existing.constraints.values].sort() }
       : null;
     if (JSON.stringify(desired.constraints) !== JSON.stringify(actual)) {
-      reasons.push(`${path}.constraints differ`);
+      reasons.push({
+        kind: 'constraints', expected: desired.constraints, found: actual, message: `${path}.constraints differ`,
+      });
     }
   }
   return reasons;
@@ -150,11 +202,18 @@ function cosmeticNotices(
   path: string,
   desired: { name: string; description?: string },
   existing: { name: string; description?: string | null | undefined },
-): string[] {
-  const notices: string[] = [];
-  if (desired.name !== existing.name) notices.push(`${path}.name differs`);
+): Drift[] {
+  const notices: Drift[] = [];
+  if (desired.name !== existing.name) {
+    notices.push({ kind: 'name', expected: desired.name, found: existing.name, message: `${path}.name differs` });
+  }
   if (desired.description !== undefined && desired.description !== (existing.description ?? undefined)) {
-    notices.push(`${path}.description differs`);
+    notices.push({
+      kind: 'description',
+      expected: desired.description,
+      found: existing.description ?? null,
+      message: `${path}.description differs`,
+    });
   }
   return notices;
 }
@@ -169,22 +228,26 @@ export function planSchema(desired: CompiledSchema, existing: ExistingSchema): P
       items.push({ kind: 'metaobject', identity, status: 'CREATE', reasons: [], notices: [], desired: definition });
       continue;
     }
-    const reasons: string[] = [];
+    const reasons: Drift[] = [];
     if (definition.displayNameKey !== undefined && definition.displayNameKey !== found.displayNameKey) {
-      reasons.push(`displayNameKey: expected ${definition.displayNameKey}, found ${String(found.displayNameKey)}`);
+      reasons.push(mismatch('displayNameKey', 'displayNameKey', definition.displayNameKey, found.displayNameKey));
     }
-    compareDeclared('access', definition.access, found.access, reasons);
-    compareDeclared('capabilities', definition.capabilities, found.capabilities, reasons);
+    reasons.push(
+      ...compareAccess('access', definition.access, found.access),
+      ...compareCapabilities('capabilities', definition.capabilities, found.capabilities),
+    );
     const notices = cosmeticNotices(identity, definition, found);
     const fields = new Map(found.fields.map((field) => [field.key, field]));
     for (const field of definition.fields) {
+      const path = `fields.${field.key}`;
+      const onField = (drift: Drift): Drift => ({ ...drift, field: field.key });
       const existingField = fields.get(field.key);
       if (!existingField) {
-        reasons.push(`fields.${field.key}: missing`);
+        reasons.push(onField({ kind: 'field-missing', message: `${path}: missing` }));
         continue;
       }
-      reasons.push(...compareField(field, existingField, `fields.${field.key}`));
-      notices.push(...cosmeticNotices(`fields.${field.key}`, field, existingField));
+      reasons.push(...compareField(field, existingField, path).map(onField));
+      notices.push(...cosmeticNotices(path, field, existingField).map(onField));
     }
     items.push({
       kind: 'metaobject',
@@ -213,10 +276,14 @@ export function planSchema(desired: CompiledSchema, existing: ExistingSchema): P
     let status: PlanStatus = reasons.length > 0 ? 'CONFLICT' : 'PRESENT';
     if (found.validationStatus === 'SOME_INVALID') {
       status = 'CONFLICT';
-      reasons.push(`stored values include ${String(found.invalidCount ?? 'unknown')} invalid value(s)`);
+      reasons.push({
+        kind: 'values-invalid',
+        found: found.invalidCount,
+        message: `stored values include ${String(found.invalidCount ?? 'unknown')} invalid value(s)`,
+      });
     } else if (found.validationStatus === 'IN_PROGRESS') {
       status = 'INDETERMINATE';
-      reasons.push('stored-value validation is in progress');
+      reasons.push({ kind: 'values-validating', message: 'stored-value validation is in progress' });
     }
     items.push({
       kind: 'metafield',
