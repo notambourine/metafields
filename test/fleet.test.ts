@@ -258,7 +258,9 @@ test('blocked definitions retain reasons and --force guidance', async () => {
     'STORE a.myshopify.com',
     'BLOCKED metafield:PRODUCT:custom.promo_text single_line_text_field',
     '  metafield:PRODUCT:custom.promo_text.type: expected single_line_text_field, found url',
-    '  Retyping a definition is unsupported. Declare a new field and copy the values.',
+    '  We never change the type of an existing field. Declare a new field and copy the values to it.',
+    '  To delete the old one, check that your live theme does not use it, then in Shopify go to',
+    '  Settings > Metafields and metaobjects, open the field and click Delete. "Delete field only" keeps the values.',
     '',
   ].join('\n'));
 });

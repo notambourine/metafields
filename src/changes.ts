@@ -65,18 +65,24 @@ export function permitted(entry: DriftItem, force: boolean): Drift[] {
   return force ? [...entry.applies, ...entry.needsForce] : entry.applies;
 }
 
-export function blockedAdvice(item: PlanItem, drift: Drift): string {
+// One line per entry.
+export function blockedAdvice(item: PlanItem, drift: Drift): string[] {
   if (drift.kind === 'type') {
-    return 'Retyping a definition is unsupported. Declare a new field and copy the values.';
+    const replace = 'We never change the type of an existing field. Declare a new field and copy the values to it.';
+    return item.kind === 'metaobject' ? [replace] : [
+      replace,
+      'To delete the old one, check that your live theme does not use it, then in Shopify go to',
+      'Settings > Metafields and metaobjects, open the field and click Delete. "Delete field only" keeps the values.',
+    ];
   }
   if (drift.kind === 'values-invalid') {
-    return 'Invalid stored values block schema updates. Correct the values.';
+    return ['Invalid stored values block schema updates. Correct the values.'];
   }
   if (item.status === 'INDETERMINATE') {
-    return 'Shopify is validating stored values. Wait and rerun.';
+    return ['Shopify is validating stored values. Wait and rerun.'];
   }
-  if (lacksId(item)) return 'The stored definition lacks the ID required for updates.';
-  return 'This release cannot classify the change, so it is never written.';
+  if (lacksId(item)) return ['The stored definition lacks the ID required for updates.'];
+  return ['This release cannot classify the change, so it is never written.'];
 }
 
 function writes(entry: DriftItem, force: boolean): boolean {

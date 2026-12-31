@@ -163,7 +163,7 @@ test('an unclassified kind of drift is never written, with or without --force', 
   const drift = classifyDrift(plan);
   const entry = drift.items.find((item) => item.item.kind === 'metafield');
   assert.deepEqual(messages(entry?.blocked), ['something new differs']);
-  assert.match(blockedAdvice(entry!.item, entry!.blocked[0]!), /cannot classify/);
+  assert.match(blockedAdvice(entry!.item, entry!.blocked[0]!).join(), /cannot classify/);
   for (const force of [false, true]) {
     assert.deepEqual(written(drift, force).map((item) => item.item.identity), ['metaobject:faq']);
     assert.ok(deferred(drift, force).includes(entry!));
@@ -478,9 +478,11 @@ test('blocked definitions explain why --force cannot help', () => {
   }
   const entry = classifyDrift(planSchema(schema(), existing)).items
     .find((item) => item.item.kind === 'metafield');
-  const advice = entry!.blocked.map((drift) => blockedAdvice(entry!.item, drift));
+  const advice = entry!.blocked.flatMap((drift) => blockedAdvice(entry!.item, drift));
   assert.deepEqual(advice, [
-    'Retyping a definition is unsupported. Declare a new field and copy the values.',
+    'We never change the type of an existing field. Declare a new field and copy the values to it.',
+    'To delete the old one, check that your live theme does not use it, then in Shopify go to',
+    'Settings > Metafields and metaobjects, open the field and click Delete. "Delete field only" keeps the values.',
     'Invalid stored values block schema updates. Correct the values.',
   ]);
 });

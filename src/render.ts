@@ -98,7 +98,7 @@ function renderDeferred(entry: DriftItem): string[] {
       '  re-run with --force to apply it',
     ];
   }
-  const advice = [...new Set(entry.blocked.map((drift) => blockedAdvice(entry.item, drift)))];
+  const advice = [...new Set(entry.blocked.flatMap((drift) => blockedAdvice(entry.item, drift)))];
   return [headline('BLOCKED', entry.item), ...indented(messages(entry.blocked)), ...indented(advice)];
 }
 
