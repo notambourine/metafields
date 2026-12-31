@@ -1,6 +1,10 @@
 # @notambourine/metafields
 
-Define Shopify metafields and metaobjects in TypeScript. Preview store drift and apply supported changes. The CLI does not delete or retype definitions. Requires Node.js 26+.
+Keep Shopify metafield and metaobject definitions the same across every store you run, from one TypeScript schema.
+
+We built this because definitions edited by hand drift apart from store to store, and theme and app code then breaks on the store nobody checked. You declare the definitions once. The CLI shows how each store differs and applies the changes that are safe. Anything that could break a live storefront waits for `--force`, and it never deletes or retypes a definition.
+
+Requires Node.js 26 or later.
 
 ## Define and sync a schema
 
@@ -33,7 +37,7 @@ export default defineSchema({
 });
 ```
 
-Validate locally, authenticate, preview drift, then apply the same plan:
+Check the schema, preview what would change, then apply it:
 
 ```sh
 npx metafields ./schema.ts --validate
@@ -42,26 +46,22 @@ npx metafields ./schema.ts --store example.myshopify.com
 npx metafields ./schema.ts --store example.myshopify.com --apply
 ```
 
-Schema modules execute as local code. Compile untrusted declarations before setting credentials:
-
-```sh
-npx metafields compile ./schema.ts --out ./schema.json
-```
+A schema is code, and loading it runs it. Review a schema you didn't write before you run it with store credentials set.
 
 ## Change policy
 
-Updates are atomic per definition. One blocked attribute defers the entire definition. Other definitions continue.
+Each definition updates as a whole or not at all. If one of its changes is blocked or needs `--force`, we leave that definition alone and carry on with the rest.
 
 | Change | Required mode |
 | --- | --- |
 | Create a definition or add a field | `--apply` |
 | Change a definition or field label, `displayNameKey`, or enable a capability | `--apply` |
 | Change access, validation, constraints, `required`, or disable a capability | `--apply --force` |
-| Delete, retype, override invalid values, or bypass Shopify validation | Unsupported |
+| Delete, retype, override invalid values or bypass Shopify validation | Unsupported |
 
-`--force` permits storefront and stored-value risk but cannot override Shopify. `--dry-run` cancels writes without changing the plan or exit code. Mutations retry only Shopify's explicit `THROTTLED` response; retrying ambiguous failures could duplicate a completed write.
+`--force` accepts the risk to your storefront and stored values, but it can't override Shopify. `--dry-run` cancels the writes and leaves the plan and exit code as they were. We retry a write only when Shopify says it was throttled, because retrying an unclear failure could write twice.
 
-Exit codes describe store state: `0` matches, `1` has actionable drift, and `2` is invalid, indeterminate, or failed. Cosmetic label drift does not fail. Migration exit code `1` means rows remain pending.
+The exit code describes the store: `0` matches the schema, `1` has drift to act on and `2` is invalid, undetermined or failed. A label that differs doesn't fail the run. For a migration, `1` means rows are pending, invalid or in conflict.
 
 ## Schema API
 
@@ -73,9 +73,11 @@ Field builders:
 
 Options are type-checked by each builder. Examples include `field.measurement('weight')`, `field.file({ fileTypes: ['Image'] })`, and `field.url({ allowedDomains: ['example.com'] })`.
 
-A metaobject field supports `adminFilterable`, but not `access`, `constraints`, or metafield-only capabilities. Compilation rejects unsupported options.
+A metaobject field supports `adminFilterable`, but not `access`, `constraints` or metafield-only capabilities. The CLI rejects options Shopify can't store.
 
-Metaobject references use portable types. The CLI resolves store-specific IDs and creates dependencies first. Shopify-owned disclosure and taxonomy references cannot be declared portably.
+On a metafield, `required` changes only the inferred TypeScript type. Shopify has no such setting, so a value can still be missing.
+
+Refer to a metaobject by its type and the same schema works on every store. The CLI looks up each store's IDs and creates definitions in the order they depend on each other. Shopify's own disclosure and taxonomy references can't be declared this way.
 
 Infer application types directly from the schema:
 
@@ -97,9 +99,9 @@ type Faq = InferMetaobjects<typeof schema>['faq'];
 | Check the Shopify API type registry | `npx metafields doctor` |
 | Print all commands and options | `npx metafields --help` |
 
-Each package release targets one Shopify Admin API version, so types and store requests always agree. The version is not configurable. If Shopify has retired it, store commands stop and ask you to upgrade the package.
+Each release is built for one Shopify Admin API version, so the types you see match the API we call. You can't change it separately. When Shopify retires that version, store commands stop and ask you to upgrade the package.
 
-Fleet files contain one store per line and support `#` comments. Unreachable explicit stores fail. Swept stores without the app report `NOT-INSTALLED` without failing the fleet.
+A fleet file lists one store per line, with `#` for comments. A store named with `--store` must be reachable or the run stops before any writes. A store from the file that doesn't have the app reports `NOT-INSTALLED` and the run continues.
 
 Each store reports created, updated, skipped, or blocked definitions with their metafield type or metaobject field count. The `STORE` line counts matching definitions. `--json` includes each definition's status, reasons, and drift buckets without repeating the input schema.
 
@@ -113,9 +115,9 @@ For one store, set `SHOPIFY_ADMIN_ACCESS_TOKEN`. For one store or a fleet, set `
 
 Operational commands support `--json` and write one JSON object to stdout. In text mode, generated documents use stdout while `excluded` and `skipped` identities use stderr. With `--out`, the CLI reports the written path instead of the document.
 
-## Copy values to a replacement definition
+## Move text values into a URL field
 
-Migrations copy values without retyping or deleting the source. Define endpoints from the schema and use a package transform:
+Shopify can't retype a definition that has values, so a migration copies them into a new one and leaves the source alone. It supports one conversion today, single-line text to URL:
 
 ```ts
 import { defineMigration, transforms } from '@notambourine/metafields';
@@ -140,4 +142,8 @@ npx metafields migrate migration.json --store example.myshopify.com
 npx metafields migrate migration.json --store example.myshopify.com --apply
 ```
 
-Verify scopes and behavior on a development store before production use.
+Try it on a development store before you run it on a live one.
+
+---
+
+[NoTambourine](https://notambourine.com) · a boutique AI-native engineering agency
