@@ -331,7 +331,7 @@ test('pull reads money metaobject fields with or without metaobjects', async () 
     fetch: async (_input, init) => {
       const { query } = JSON.parse(String(init?.body)) as { query: string };
       return new Response(JSON.stringify({
-        data: query.includes('PullMetaobjectDefinitions')
+        data: query.includes('metaobjectDefinitions(')
           ? { metaobjectDefinitions: definitions.metaobjectDefinitions }
           : { metafieldDefinitions: definitions.metafieldDefinitions },
       }), { status: 200, headers: { 'content-type': 'application/json' } });

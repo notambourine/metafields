@@ -1,11 +1,9 @@
-import {
-  mapMetafield, mapMetaobject, METAFIELD_SELECTION, METAOBJECT_SELECTION,
-  type RawMetafield, type RawMetaobject,
-} from './admin-shapes.js';
+import { mapMetafield, mapMetaobject } from './admin-shapes.js';
+import { readMetafieldDefinitions, readMetaobjectDefinitions } from './definitions.js';
 import { assertDescriptionLengths } from './limits.js';
 import type { CanonicalField, CanonicalMetafield, CanonicalMetaobject, CompiledSchema } from './schema.js';
 import type {
-  Drift, ExistingField, ExistingMetafield, ExistingMetaobject, ExistingSchema, Plan, SyncMode,
+  Drift, ExistingField, ExistingMetafield, ExistingSchema, Plan, SyncMode,
 } from './planner.js';
 import { exitCodeForPlan, planFrom, planSchema } from './planner.js';
 import {
@@ -136,40 +134,28 @@ export class AdminClient {
     throw redactError(lastError);
   }
 
+  // Read metaobjects first: metafield references are translated through their IDs.
   async readSchema(schema: CompiledSchema): Promise<ExistingSchema> {
-    const metaobjects: ExistingMetaobject[] = [];
+    // compileSchema rejects a reference to an undeclared metaobject, so none declared means none referenced.
+    const metaobjects = schema.metaobjects.length > 0
+      ? (await readMetaobjectDefinitions(this)).map(mapMetaobject)
+      : [];
+    for (const definition of metaobjects) this.#remember(definition.type, definition.id);
+
+    const namespaces = new Map(schema.metafields.map(({ ownerType, namespace }) =>
+      [`${ownerType}:${namespace}`, { ownerType, namespace }]));
     const metafields: ExistingMetafield[] = [];
-    for (const definition of schema.metaobjects) {
-      const result = await this.readMetaobject(definition.type);
-      if (result) metaobjects.push(result);
+    for (const { ownerType, namespace } of namespaces.values()) {
+      const definitions = await readMetafieldDefinitions(this, ownerType, namespace);
+      metafields.push(...definitions.map((definition) => this.#portable(mapMetafield(definition))));
     }
-    for (const definition of schema.metafields) {
-      const result = await this.readMetafield(definition);
-      if (result) metafields.push(result);
-    }
-    return { metaobjects, metafields };
-  }
-
-  async readMetaobject(type: string): Promise<ExistingMetaobject | null> {
-    const data = await this.request<{ metaobjectDefinitionByType: RawMetaobject | null }>(
-      METAOBJECT_QUERY,
-      { type },
-    );
-    if (!data.metaobjectDefinitionByType) return null;
-    const definition = mapMetaobject(data.metaobjectDefinitionByType);
-    this.#remember(definition.type, definition.id);
-    return { ...definition, fields: definition.fields.map((field) => this.#portable(field)) };
-  }
-
-  async readMetafield(definition: Pick<CanonicalMetafield, 'ownerType' | 'namespace' | 'key'>): Promise<ExistingMetafield | null> {
-    const data = await this.request<{ metafieldDefinition: RawMetafield | null }>(METAFIELD_QUERY, {
-      identifier: {
-        ownerType: definition.ownerType,
-        namespace: definition.namespace,
-        key: definition.key,
-      },
-    });
-    return data.metafieldDefinition ? this.#portable(mapMetafield(data.metafieldDefinition)) : null;
+    return {
+      metaobjects: metaobjects.map((definition) => ({
+        ...definition,
+        fields: definition.fields.map((field) => this.#portable(field)),
+      })),
+      metafields,
+    };
   }
 
   #remember(type: string, id: string | undefined): void {
@@ -444,17 +430,6 @@ export function backoff(attempt: number, retryAfter?: string | null): number {
 export function delay(milliseconds: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));
 }
-
-const METAOBJECT_QUERY = `
-query MetaobjectDefinition($type: String!) {
-  metaobjectDefinitionByType(type: $type) { ${METAOBJECT_SELECTION} }
-}`;
-
-// Schema-defined metafields use `identifier`; the alternative `id` selector is unavailable.
-const METAFIELD_QUERY = `
-query MetafieldDefinition($identifier: MetafieldDefinitionIdentifierInput!) {
-  metafieldDefinition(identifier: $identifier) { ${METAFIELD_SELECTION} }
-}`;
 
 const METAOBJECT_CREATE = `
 mutation CreateMetaobjectDefinition($definition: MetaobjectDefinitionCreateInput!) {
