@@ -13,4 +13,4 @@ jobs:
   fleet-actions:
     permissions:
       contents: read
-    uses: notambourine/fleet-actions/.github/workflows/fleet-ci.yml@88799d0bd686986e4c8a53058d4e1625c97394d0 # v1.15.4
+    uses: notambourine/fleet-actions/.github/workflows/fleet-ci.yml@ddca793e64b63643c87c5a30441054db0909da62 # v1.15.5
