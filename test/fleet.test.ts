@@ -5,23 +5,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { promisify } from 'node:util';
-import {
-  compileSchema,
-  defineSchema,
-  descriptionViolations,
-  field,
-  fleetExitCode,
-  fleetReport,
-  GrantError,
-  metaobject,
-  mintAccessToken,
-  renderFleet,
-  synchronize,
-  synchronizeFleet,
-  type CompiledSchema,
-  type Connect,
-  type StoreTarget,
-} from '../dist/index.js';
+import { compileSchema, defineSchema, field, metaobject, type CompiledSchema } from '../dist/index.js';
+import { GrantError, mintAccessToken } from '../dist/auth.js';
+import { fleetExitCode, synchronizeFleet, type Connect, type StoreTarget } from '../dist/fleet.js';
+import { descriptionViolations } from '../dist/limits.js';
+import { fleetReport, renderFleet } from '../dist/render.js';
 
 function schema(): CompiledSchema {
   return compileSchema(defineSchema({
@@ -134,7 +122,10 @@ test('description validation reports all errors before requests', async () => {
     'metaobject:faq.fields.question', 'metafield:PRODUCT:custom.promo_text',
   ]);
   const unreachable = { async readSchema() { throw new Error('a socket was opened'); } };
-  await assert.rejects(synchronize(unreachable as never, over, 'apply'), /256 characters/);
+  await assert.rejects(
+    synchronizeFleet(targets(['a.myshopify.com', true]), over, 'apply', async () => unreachable as never),
+    /256 characters/,
+  );
 });
 
 test('token minting distinguishes app installation and organization errors', async () => {

@@ -1,12 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {
-  API_VERSION,
-  METAFIELD_OWNER_TYPES,
-  METAFIELD_TYPES,
-  compareRegistry,
-} from '../dist/index.js';
-import type { Registry, RegistryType } from '../dist/index.js';
+import { API_VERSION } from '../dist/admin.js';
+import { METAFIELD_OWNER_TYPES, METAFIELD_TYPES } from '../dist/metafield-types.js';
+import { compareRegistry } from '../dist/type-check.js';
+import type { Registry, RegistryType } from '../dist/type-registry.js';
 
 function shippedRegistry(): Registry {
   const types: RegistryType[] = Object.entries(METAFIELD_TYPES).map(([name, info]) => ({

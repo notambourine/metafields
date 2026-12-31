@@ -2,25 +2,11 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import test from 'node:test';
 import { promisify } from 'node:util';
-import {
-  AdminClient,
-  blockedAdvice,
-  classifyDrift,
-  compileSchema,
-  defineSchema,
-  exitCodeForPlan,
-  field,
-  fleetExitCode,
-  metaobject,
-  planSchema,
-  synchronizeFleet,
-  type CompiledSchema,
-  type Connect,
-  type Drift,
-  type ExistingSchema,
-} from '../dist/index.js';
-import { deferred, written } from '../dist/changes.js';
-import type { DriftKind } from '../dist/planner.js';
+import { compileSchema, defineSchema, field, metaobject, type CompiledSchema } from '../dist/index.js';
+import { AdminClient } from '../dist/admin.js';
+import { blockedAdvice, classifyDrift, deferred, written } from '../dist/changes.js';
+import { fleetExitCode, synchronizeFleet, type Connect } from '../dist/fleet.js';
+import { exitCodeForPlan, planSchema, type Drift, type DriftKind, type ExistingSchema } from '../dist/planner.js';
 
 function schema(): CompiledSchema {
   return compileSchema(defineSchema({

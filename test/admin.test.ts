@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { AdminClient, API_VERSION, planStore, synchronize } from '../dist/index.js';
-import { compileSchema, defineSchema, field, metaobject } from '../dist/index.js';
+import { compileSchema, defineSchema, field, metaobject, type CompiledSchema } from '../dist/index.js';
+import { AdminClient, API_VERSION, planStore } from '../dist/admin.js';
+import { synchronizeFleet } from '../dist/fleet.js';
 
 function response(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json' } });
@@ -62,6 +63,15 @@ function rawMetaobject(type: string, id: string, fieldDefinitions: unknown[] = [
     capabilities: { publishable: { enabled: false }, translatable: { enabled: false } },
     fieldDefinitions,
   };
+}
+
+async function applied(client: AdminClient, schema: CompiledSchema) {
+  const result = await synchronizeFleet(
+    [{ store: 'example.myshopify.com', explicit: true }], schema, 'apply', async () => client,
+  );
+  const outcome = result.stores[0]!;
+  assert.equal(outcome.refused, undefined);
+  return outcome;
 }
 
 interface Sent { query: string; variables: Record<string, unknown> }
@@ -261,12 +271,12 @@ test('metaobject reference types resolve to Shopify definition IDs', async () =>
     },
   });
 
-  const result = await synchronize(client, desired, 'apply');
+  const result = await applied(client, desired);
   assert.deepEqual(sent.faq_ref, [{ name: 'metaobject_definition_id', value: ids.faq }]);
   assert.deepEqual(sent.any_ref, [
     { name: 'metaobject_definition_ids', value: JSON.stringify([ids.faq, ids.story]) },
   ]);
-  assert.equal(result.plan.conflicts, 0);
+  assert.equal(result.plan?.conflicts, 0);
   assert.deepEqual(result.created, [
     'metaobject:faq', 'metaobject:story',
     'metafield:PRODUCT:custom.any_ref', 'metafield:PRODUCT:custom.faq_ref',
@@ -325,7 +335,7 @@ test('updates can reference metaobjects created in the same run', async () => {
     },
   });
 
-  const result = await synchronize(client, desired, 'apply');
+  const result = await applied(client, desired);
   assert.deepEqual(calls, ['metaobjectDefinitionCreate', 'metaobjectDefinitionUpdate']);
   assert.equal(sentUpdate.id, articleId);
   assert.deepEqual(sentUpdate.definition?.fieldDefinitions, [{
@@ -386,7 +396,7 @@ test('metaobject field capabilities support read, create, and update', async () 
     },
   });
 
-  const result = await synchronize(client, desired, 'apply');
+  const result = await applied(client, desired);
   assert.deepEqual(sentCreate.definition?.fieldDefinitions, [{
     key: 'question', type: 'single_line_text_field', name: 'Question',
     capabilities: { adminFilterable: { enabled: true } },
@@ -416,7 +426,7 @@ test('apply creates metaobjects before metafields and verifies afterward', async
     async createMetaobject() { calls.push('metaobjectDefinitionCreate'); createdMetaobject = true; },
     async createMetafield() { calls.push('metafieldDefinitionCreate'); createdMetafield = true; },
   };
-  const result = await synchronize(fake as never, desired, 'apply');
+  const result = await applied(fake as never, desired);
   assert.deepEqual(calls, ['metaobjectDefinitionCreate', 'metafieldDefinitionCreate']);
   assert.deepEqual(result.created, ['metaobject:faq', 'metafield:PRODUCT:custom.faq_ref']);
 });

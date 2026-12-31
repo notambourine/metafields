@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { METAFIELD_OWNER_TYPES, METAFIELD_TYPES, compileSchema, defineSchema, field, metaobject } from '../dist/index.js';
+import { compileSchema, defineSchema, field, metaobject } from '../dist/index.js';
+import { METAFIELD_OWNER_TYPES, METAFIELD_TYPES } from '../dist/metafield-types.js';
 import {
   baseType,
   BUILDERS,

@@ -1,6 +1,6 @@
 import { baseType, builderFor, REFERENCE_VALIDATIONS, VALIDATION_OPTIONS } from './declarable.js';
 import type { ExistingField, ExistingMetafield, ExistingMetaobject } from './planner.js';
-import { isReservedNamespace, type Owner } from './schema.js';
+import type { Owner } from './schema.js';
 import { FIELD_CAPABILITIES, METAOBJECT_FIELD_CAPABILITIES, type Validation } from './types.js';
 
 export interface PulledSchema {
@@ -49,7 +49,7 @@ function options(
   if (attributes) {
     if (field.name) result.push(`name: ${quote(field.name)}`);
     if (field.description) result.push(`description: ${quote(field.description)}`);
-    if (field.required === true) result.push('required: true');
+    if (metaobjectField && field.required === true) result.push('required: true');
   }
   const validationMap = new Map(validations.map((item) => [item.name, item.value]));
   for (const [name, option] of Object.entries(VALIDATION_OPTIONS)) {
@@ -262,10 +262,4 @@ function groupBy<T, K>(values: readonly T[], key: (value: T) => K): Map<K, T[]> 
     else groups.set(group, [value]);
   }
   return groups;
-}
-
-export function filterPulledMetafields(
-  fields: (ExistingMetafield & { owner: Owner })[],
-): PulledSchema['metafields'] {
-  return fields.filter((field) => !isReservedNamespace(field.namespace));
 }

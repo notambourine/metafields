@@ -65,6 +65,7 @@ export type MetaobjectFieldCapability = typeof METAOBJECT_FIELD_CAPABILITIES[num
 export interface FieldOptions extends Readonly<Partial<Record<FieldCapability, boolean>>> {
   readonly name?: string;
   readonly description?: string;
+  // Metaobject fields only.
   readonly required?: boolean;
   readonly access?: {
     readonly admin?: 'merchant_read' | 'merchant_read_write';
@@ -185,15 +186,11 @@ export interface SchemaDefinition<
 
 type FieldValue<F> = F extends FieldDefinition<infer V, infer _R, infer _T> ? V : never;
 type IsRequired<F> = F extends FieldDefinition<infer _V, infer R, infer _T> ? R : false;
-type RequiredKeys<F extends Fields> = {
-  [K in keyof F]-?: IsRequired<F[K]> extends true ? K : never;
-}[keyof F];
-type OptionalKeys<F extends Fields> = Exclude<keyof F, RequiredKeys<F>>;
 
+// Null means Shopify holds no value. The key itself stays required, so a query result that
+// forgot a field fails to typecheck; callers narrow to the fields they load with Pick.
 export type InferFields<F extends Fields> = {
-  [K in RequiredKeys<F>]: FieldValue<F[K]>;
-} & {
-  [K in OptionalKeys<F>]?: FieldValue<F[K]>;
+  -readonly [K in keyof F]: IsRequired<F[K]> extends true ? FieldValue<F[K]> : FieldValue<F[K]> | null;
 };
 
 export type InferMetaobjects<S extends SchemaDefinition> = {
@@ -215,10 +212,14 @@ type ValidReference<F, Keys extends PropertyKey> =
       : never
     : never;
 
+// Shopify has no `required` setting for metafields.
+type ValidMetafield<F, Keys extends PropertyKey> =
+  IsRequired<F> extends true ? never : ValidReference<F, Keys>;
+
 export type ValidMetafields<F extends Metafields, Keys extends PropertyKey> = {
   [O in keyof F]: {
     [N in keyof F[O]]: {
-      [K in keyof F[O][N]]: ValidReference<F[O][N][K], Keys>;
+      [K in keyof F[O][N]]: ValidMetafield<F[O][N][K], Keys>;
     };
   };
 };

@@ -1,13 +1,12 @@
 import { mapMetafield, mapMetaobject } from './admin-shapes.js';
 import { readMetafieldDefinitions, readMetaobjectDefinitions } from './definitions.js';
-import { assertDescriptionLengths } from './limits.js';
 import type { CanonicalField, CanonicalMetafield, CanonicalMetaobject, CompiledSchema } from './schema.js';
 import type {
-  Drift, ExistingField, ExistingMetafield, ExistingSchema, Plan, SyncMode,
+  Drift, ExistingField, ExistingMetafield, ExistingSchema, Plan,
 } from './planner.js';
 import { exitCodeForPlan, planFrom, planSchema } from './planner.js';
 import {
-  classifyDrift, deferred, permitted, written, type DriftItem, type DriftPlan,
+  deferred, permitted, written, type DriftItem, type DriftPlan,
 } from './changes.js';
 import { toPortableField, toStoreField, toStoreMetaobject } from './references.js';
 
@@ -268,21 +267,6 @@ export async function applyPlan(
     throw new AdminError(`post-apply verification failed; created: ${created.join(', ') || 'none'}`);
   }
   return { plan: after, created, updated, skipped };
-}
-
-export async function synchronize(
-  client: AdminClient,
-  schema: CompiledSchema,
-  mode: SyncMode,
-  force = false,
-): Promise<ApplyResult> {
-  assertDescriptionLengths(schema);
-  const before = await planStore(client, schema);
-  const drift = classifyDrift(before);
-  if (mode !== 'apply') {
-    return { plan: before, created: [], updated: [], skipped: deferred(drift, force).map((entry) => entry.item.identity) };
-  }
-  return applyPlan(client, schema, before, drift, force);
 }
 
 interface UserError { field?: string[]; message: string; code?: string }

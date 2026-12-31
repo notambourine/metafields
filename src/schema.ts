@@ -137,6 +137,8 @@ function normalizeField(
     for (const option of METAFIELD_ONLY_OPTIONS) {
       if (options[option] !== undefined) fail(`${path}.${option}`, 'cannot be declared on a metaobject field');
     }
+  } else if (options.required !== undefined) {
+    fail(`${path}.required`, 'cannot be declared on a metafield; Shopify always allows the value to be missing');
   }
   const normalized: CanonicalField = {
     key,

@@ -5,16 +5,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import test from 'node:test';
-import {
-  AdminClient,
-  compileSchema,
-  defineSchema,
-  emitLiquidMetafields,
-  exitCodeForPlan,
-  field,
-  metaobject,
-  planSchema,
-} from '../dist/index.js';
+import { compileSchema, defineSchema, field, metaobject } from '../dist/index.js';
+import { AdminClient } from '../dist/admin.js';
+import { emitLiquidMetafields } from '../dist/liquid.js';
+import { exitCodeForPlan, planSchema } from '../dist/planner.js';
 import { FIELD_CAPABILITIES, METAOBJECT_FIELD_CAPABILITIES, type FieldCapability } from '../dist/types.js';
 import { generateSchemaModule } from '../dist/generator.js';
 import { pullSchema } from '../dist/pull.js';
@@ -117,6 +111,21 @@ test('runtime validation rejects metafield-only options on a metaobject field', 
     metaobjects: {},
     metafields: { product: { custom: { promo: field.string({ access: { storefront: 'public_read' }, uniqueValues: true }) } } },
   })));
+});
+
+test('runtime validation rejects required on a metafield', () => {
+  for (const required of [true, false]) {
+    assert.throws(() => compileSchema(defineSchema({
+      metaobjects: {},
+      metafields: { product: { custom: { sku: field.string({ required }) as never } } },
+    })), /product\.custom\.sku\.required: cannot be declared on a metafield/);
+  }
+});
+
+test('the package root exports only the schema builders and compiler', async () => {
+  assert.deepEqual(Object.keys(await import('../dist/index.js')).sort(), [
+    'compileSchema', 'defineSchema', 'field', 'metaobject',
+  ]);
 });
 
 test('planner creates missing definitions and detects operational and cosmetic drift', () => {

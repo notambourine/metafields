@@ -162,8 +162,6 @@ function compareField(
   desired: CanonicalField,
   existing: ExistingField,
   path: string,
-  // The Admin API stores `required` only for metaobject fields.
-  comparesRequired = true,
 ): Drift[] {
   const reasons: Drift[] = [];
   if (typeName(existing.type) !== desired.type) {
@@ -177,7 +175,7 @@ function compareField(
       message: `${path}.validations differ`,
     });
   }
-  if (comparesRequired && desired.required !== undefined && Boolean(existing.required) !== desired.required) {
+  if (desired.required !== undefined && Boolean(existing.required) !== desired.required) {
     reasons.push(mismatch(desired.required ? 'required-add' : 'required-relax',
       `${path}.required`, desired.required, Boolean(existing.required)));
   }
@@ -272,7 +270,7 @@ export function planSchema(desired: CompiledSchema, existing: ExistingSchema): P
       items.push({ kind: 'metafield', identity, status: 'CREATE', reasons: [], notices: [], desired: definition });
       continue;
     }
-    const reasons = compareField(definition, found, identity, false);
+    const reasons = compareField(definition, found, identity);
     let status: PlanStatus = reasons.length > 0 ? 'CONFLICT' : 'PRESENT';
     if (found.validationStatus === 'SOME_INVALID') {
       status = 'CONFLICT';
